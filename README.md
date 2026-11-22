@@ -23,7 +23,7 @@ python3 tools/install_desktop.py --desktop
 
 ## Controls
 
-- **Listening mode.** Drag the slider, use the arrow keys or select a waveform. A drag sends one request on release. The app distinguishes pending and confirmed selections, retries delayed commands and exposes **Retry** if the accessory does not confirm. **Off** appears when supported.
+- **Listening mode.** Drag the slider, use the arrow keys or select a mode in the list. A drag sends one request on release. The app distinguishes pending and confirmed selections, retries delayed commands and exposes **Retry** if the accessory does not confirm. **Off** appears when supported.
 - **Battery and position.** The control channel reports charge and earbud position. Nearby Bluetooth advertisements can supply approximate levels. **Detect case lid** enables Bluetooth scanning. The app associates rotating addresses with the paired device using an identity key held in memory. Unknown values appear as a dash.
 - **Case and connection.** With lid detection on, a confirmed closed case with both buds inside pauses local AirPods playback and releases the connection. Reopening or removing an earbud allows the control channel to reconnect. **Connect audio** opens the audio profile manually. **Disconnect** suspends automatic reconnection for the session.
 - **Automatic switching.** Start audible playback in an MPRIS player to take over from another device. LinuxPods checks the player’s process and live audio stream before moving it. Playback already running at startup does not request a handoff. Another device can take over when it reports actual playback. Muted scrolling depends on the media activity that the phone reports. A call or explicit request to switch back takes priority.
@@ -39,7 +39,7 @@ AirPods decide which events to report. LinuxPods sends the computer’s Bluetoot
 
 The public build includes original scalable illustrations of the case and earbuds. The app animates the lid, each earbud and the focus position independently, respects the desktop’s reduced-motion preference and stops animating when hidden. A complete locally rendered product pack is also supported. Its optional Blender recipe lives in `tools/render_product.py`. See [third-party notices](THIRD_PARTY_NOTICES.md) for sources and redistribution details.
 
-The mode selection tiles and battery transitions are native GTK interpretations of [Rare UI’s Theme Selector](https://www.rareui.com/components/themeselector) and [Animated Counter](https://www.rareui.com/components/animatedcounter).
+The product view uses artwork rendered from [Rare UI’s Fluid Orb](https://www.rareui.com/components/fluidorb). The frame is bundled so GTK can show it offline. Listening controls, battery readouts and connection settings sit beside the case on a wide screen and below it on a narrow one. The keyboard-accessible selector and battery transitions draw on [Rare UI](https://www.rareui.com/).
 
 ```sh
 dbus-run-session -- env AIRPODS_TEST_PRIVATE_BUS=1 /usr/bin/python3 -m unittest discover -s tests -v

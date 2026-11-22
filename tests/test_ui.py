@@ -16,7 +16,7 @@ from gi.repository import Gdk, GLib, Gtk
 from airpods_panel.protocol import Mode, Proximity, Telemetry
 from airpods_panel.bluetooth import Device
 from airpods_panel.scene import Motion
-from airpods_panel.ui import Panel
+from airpods_panel.ui import Panel, load_style
 
 
 class MotionTests(unittest.TestCase):
@@ -32,6 +32,10 @@ class MotionTests(unittest.TestCase):
 
 @unittest.skipUnless(Gtk.init_check()[0], "GTK display unavailable")
 class PreviewTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        load_style()
+
     def setUp(self):
         self.config_dir = tempfile.TemporaryDirectory()
         self.config_patch = patch('airpods_panel.routing.GLib.get_user_config_dir', return_value=self.config_dir.name)
@@ -162,6 +166,23 @@ class PreviewTests(unittest.TestCase):
         bar.set_value(2)
         self._pump(0.18)
         self.assertEqual(self.panel.demo_telemetry.mode, Mode.ADAPTIVE)
+
+    def test_arrangement_changes_without_resetting_product_or_mode(self):
+        panel = self.panel
+        panel.scene.pose(False, False, True, animate=False)
+        panel.mode_buttons[Mode.ADAPTIVE].clicked()
+        for width, orientation in ((980, Gtk.Orientation.HORIZONTAL),
+                                   (420, Gtk.Orientation.VERTICAL),
+                                   (980, Gtk.Orientation.HORIZONTAL)):
+            self.window.set_size_request(width, 680)
+            self._pump(.12)
+            self.assertEqual(self.window.get_allocated_width(), width)
+            horizontal = panel.scroll.get_hadjustment()
+            self.assertEqual(horizontal.get_upper(), horizontal.get_page_size())
+            self.assertEqual(panel.columns.get_orientation(), orientation)
+            self.assertEqual(panel.scene.lid.target, 0)
+            self.assertEqual((panel.scene.left.target, panel.scene.right.target), (1, 0))
+            self.assertEqual(panel.demo_telemetry.mode, Mode.ADAPTIVE)
 
     def test_preview_tiles_follow_keyboard_selection(self):
         panel = self.panel

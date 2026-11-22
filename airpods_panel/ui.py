@@ -1,4 +1,4 @@
-"""Black-and-green GTK panel and a hardware-independent animation preview."""
+"""LinuxPods desktop controls and hardware-independent preview."""
 
 import shutil
 import subprocess
@@ -166,6 +166,9 @@ class ListeningBar(Gtk.Scale):
             self.modes = modes
             self.set_range(0, len(modes) - 1)
             self.set_increments(1, 1)
+            self.clear_marks()
+            for index in range(len(modes)):
+                self.add_mark(index, Gtk.PositionType.BOTTOM, None)
             self.syncing = False
         position = pending or confirmed
         if not self.dragging and not self.commit_source:
@@ -352,170 +355,220 @@ class Panel:
         self.set_demo(demo, animate=False)
 
     def _build(self):
-        self.root = styled(box(True), "airpods-panel", "dark")
-        self.header = styled(Gtk.HeaderBar(), "panel-header", "dark")
-        self.header.set_show_close_button(True)
-        self.header.set_decoration_layout(":minimize,maximize,close")
-        self.header.set_has_subtitle(False)
-        brand = box(spacing=10)
+        self.root = styled(box(True), "airpods-panel")
+        self.header = self._build_header()
+        self.scroll = Gtk.ScrolledWindow()
+        self.scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
+        self.root.pack_start(self.scroll, True, True, 0)
+        self.columns = styled(box(True, 24), "workspace")
+        self.scroll.add(self.columns)
+
+        self.product_column = self._build_sleeve()
+        self.product_column.set_hexpand(True)
+        self.columns.pack_start(self.product_column, True, True, 0)
+
+        self.controls = styled(box(True, 0), "controls")
+        self.controls.set_valign(Gtk.Align.START)
+        self.controls.set_hexpand(False)
+        self.controls.pack_start(self._build_modes(), False, False, 0)
+        self.controls.pack_start(self._build_batteries(), False, False, 0)
+        self.controls.pack_start(self._build_routing(), False, False, 0)
+        self.live_bar = self._build_connection()
+        self.controls.pack_start(self.live_bar, False, False, 0)
+        self.columns.pack_start(self.controls, False, True, 0)
+        self.layout_width = 0
+        self.layout_source = 0
+        self.scroll.connect("size-allocate", self._schedule_layout)
+
+    def _build_header(self):
+        header = styled(Gtk.HeaderBar(), "panel-header")
+        header.set_show_close_button(True)
+        header.set_decoration_layout(":minimize,maximize,close")
+        header.set_has_subtitle(False)
+        brand = box(spacing=9)
         brand.set_tooltip_text("LinuxPods")
-        brand.pack_start(asset_icon("linuxpods", 28), False, False, 0)
-        self.brand_title = label("LinuxPods", "brand-title")
-        self.brand_title.set_no_show_all(True)
-        self.brand_title.show()
-        brand.pack_start(self.brand_title, False, False, 0)
-        self.header.pack_start(brand)
+        brand.pack_start(asset_icon("linuxpods", 25), False, False, 0)
+        brand.pack_start(label("LinuxPods", "brand-title"), False, False, 0)
+        header.pack_start(brand)
         view = styled(box(), "view-switch")
         self.live_button, _ = button("Live", lambda _: self.set_demo(False))
         self.demo_button, _ = button("Preview", lambda _: self.set_demo(True))
-        view.pack_start(self.live_button, False, False, 0)
-        view.pack_start(self.demo_button, False, False, 0)
-        self.header.pack_end(view)
-        self.header.show_all()
-        self.scroll = Gtk.ScrolledWindow()
-        self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.scroll.connect("size-allocate", self._schedule_layout)
-        self.root.pack_start(self.scroll, True, True, 0)
-        content = styled(box(True, 0), "panel-content")
-        self.scroll.add(content)
+        for control in (self.live_button, self.demo_button):
+            view.pack_start(control, False, False, 0)
+        header.set_custom_title(view)
+        header.show_all()
+        return header
 
-        instrument = styled(box(True), "instrument")
-        content.pack_start(instrument, False, False, 0)
-        top = styled(box(spacing=16), "product-heading")
-        names = box(True, 6)
-        self.product = label("AirPods Pro 3", "product-title")
+    def _build_sleeve(self):
+        sleeve = styled(Gtk.EventBox(), "sleeve")
+        page = box(True)
+        sleeve.add(page)
+        self.product = styled(label("AirPods Pro 3"), "product-title")
+        self.product.set_line_wrap(True)
+        self.product.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.product.set_lines(2)
         self.product.set_ellipsize(Pango.EllipsizeMode.END)
-        self.pose_hint = label("", "muted")
-        self.pose_hint.set_ellipsize(Pango.EllipsizeMode.END)
-        names.pack_start(self.product, False, False, 0)
-        names.pack_start(self.pose_hint, False, False, 0)
-        top.pack_start(names, True, True, 0)
-        self.status_pill = styled(box(spacing=6), "connection-badge")
+        self.product.set_max_width_chars(18)
+        page.pack_start(self.product, False, False, 0)
+        self.scene = ProductScene()
+        page.pack_start(self.scene, True, True, 0)
+
+        caption = styled(box(spacing=10), "caption")
+        self.status_pill = styled(box(spacing=7), "connection-status")
         dot = styled(Gtk.Box(valign=Gtk.Align.CENTER), "status-dot")
         self.status_pill.pack_start(dot, False, False, 0)
-        self.status_pill.set_valign(Gtk.Align.CENTER)
-        self.status = label("", "connection-state")
+        self.status = label("", "status-text")
         self.status_pill.pack_start(self.status, False, False, 0)
-        top.pack_end(self.status_pill, False, False, 0)
-        instrument.pack_start(top, False, False, 0)
-        self.scene = ProductScene()
-        instrument.pack_start(self.scene, True, True, 0)
+        caption.pack_start(self.status_pill, False, False, 0)
+        self.pose_hint = label("", "pose-text")
+        self.pose_hint.set_xalign(1)
+        self.pose_hint.set_ellipsize(Pango.EllipsizeMode.END)
+        caption.pack_end(self.pose_hint, True, True, 0)
+        page.pack_start(caption, False, False, 0)
 
-        self.motion_bar = styled(box(spacing=8), "motion-bar")
-        self.motion_bar.set_halign(Gtk.Align.CENTER)
+        section = box(True)
+        section.pack_start(sleeve, True, True, 0)
+        self.motion_bar = styled(box(spacing=7), "motion-bar")
         self.lid_button, self.lid_title = button("Close case", lambda _: self._motion(0))
         self.left_button, self.left_title = button("Remove left", lambda _: self._motion(1))
         self.right_button, self.right_title = button("Return right", lambda _: self._motion(2))
         for control in (self.lid_button, self.left_button, self.right_button):
             self.motion_bar.pack_start(control, False, False, 0)
-        instrument.pack_start(self.motion_bar, False, False, 0)
+        section.pack_start(self.motion_bar, False, False, 0)
         self.motion_bar.show_all()
         self.motion_bar.set_no_show_all(True)
+        return section
 
-        batteries = styled(box(), "battery-strip")
-        batteries.set_homogeneous(True)
-        self.battery_rows = [BatteryRow(name, glyph) for name, glyph in
+    def _build_batteries(self):
+        section = styled(box(True, 10), "battery-section")
+        section.pack_start(label("Battery", "section-title"), False, False, 0)
+        strip = styled(box(spacing=18), "battery-strip")
+        strip.set_homogeneous(True)
+        self.battery_rows = [BatteryRow(title, glyph) for title, glyph in
                              (("Left bud", "left"), ("Right bud", "right"), ("Case", "case"))]
-        styled(self.battery_rows[0].widget, "battery-first")
-        styled(self.battery_rows[-1].widget, "battery-last")
         for row in self.battery_rows:
-            batteries.pack_start(row.widget, True, True, 0)
-        instrument.pack_start(batteries, False, False, 0)
+            strip.pack_start(row.widget, True, True, 0)
+        section.pack_start(strip, False, False, 0)
+        return section
 
-        modes = styled(box(True, 10), "mode-section")
-        heading = styled(box(spacing=12), "mode-heading")
-        heading.pack_start(label("Listening mode", "section-title"), False, False, 0)
-        readout = box(spacing=7)
-        self.mode_hint = label("", "mode-value")
-        self.mode_hint.set_ellipsize(Pango.EllipsizeMode.END)
-        self.mode_hint.set_xalign(1)
-        readout.pack_start(self.mode_hint, True, True, 0)
-        heading.pack_start(readout, True, True, 0)
-        self.mode_retry, _ = button('Retry', lambda _: self._set_mode(self.pending_mode))
-        self.mode_retry.show_all()
-        self.mode_retry.set_no_show_all(True)
-        self.mode_retry.hide()
-        heading.pack_end(self.mode_retry, False, False, 0)
-        modes.pack_start(heading, False, False, 0)
-        self.mode_bar = ListeningBar(self._set_mode)
-        modes.pack_start(self.mode_bar, False, False, 0)
-        self.mode_options = styled(box(spacing=7), "mode-options")
-        self.mode_options.set_homogeneous(True)
-        self.mode_options.connect("size-allocate", self._align_mode_track)
+    def _build_modes(self):
+        section = styled(box(True, 0), "mode-section")
+        section.pack_start(label("Listening mode", "section-title"), False, False, 0)
+        self.mode_options = styled(box(True), "mode-options")
         self.mode_buttons = {}
         self.syncing_mode_options = False
+        descriptions = {Mode.OFF: "Standard playback", Mode.TRANSPARENT: "Hear your surroundings",
+                        Mode.ADAPTIVE: "Adjust to ambient sound", Mode.CANCEL: "Reduce background noise"}
         for mode in MODE_ORDER:
             option = styled(Gtk.ToggleButton(), "mode-option")
-            option_content = box(True, 5)
-            option_content.set_halign(Gtk.Align.CENTER)
-            option_content.pack_start(asset_icon(MODE_ICONS[mode], 38), False, False, 0)
-            option_content.pack_start(label(MODE_LABELS[mode]), False, False, 0)
-            option.add(option_content)
+            row = box(spacing=12)
+            row.pack_start(asset_icon(MODE_ICONS[mode], 34), False, False, 0)
+            words = box(True, 2)
+            words.pack_start(label(MODE_NAMES[mode], "option-name"), False, False, 0)
+            words.pack_start(label(descriptions[mode], "option-help"), False, False, 0)
+            row.pack_start(words, True, True, 0)
+            indicator = styled(Gtk.Box(valign=Gtk.Align.CENTER), "selection-dot")
+            row.pack_end(indicator, False, False, 0)
+            option.add(row)
             option.get_accessible().set_name(MODE_NAMES[mode])
-            option.set_tooltip_text(MODE_NAMES[mode])
+            option.get_accessible().set_description(descriptions[mode])
             option.connect("clicked", self._choose_mode, mode)
             option.connect("key-press-event", self._mode_key, mode)
             option.show_all()
             option.set_no_show_all(True)
             self.mode_buttons[mode] = option
-            self.mode_options.pack_start(option, True, True, 0)
-        modes.pack_start(self.mode_options, False, False, 0)
-        content.pack_start(modes, False, False, 0)
+            self.mode_options.pack_start(option, False, False, 0)
+        section.pack_start(self.mode_options, False, False, 0)
+        self.mode_bar = ListeningBar(self._set_mode)
+        section.pack_start(self.mode_bar, False, False, 0)
+        feedback = box(spacing=7)
+        self.mode_hint = label("", "mode-value")
+        self.mode_hint.set_line_wrap(True)
+        self.mode_hint.set_max_width_chars(32)
+        feedback.pack_start(self.mode_hint, True, True, 0)
+        self.mode_retry, _ = button("Retry", lambda _: self._set_mode(self.pending_mode))
+        self.mode_retry.show_all()
+        self.mode_retry.set_no_show_all(True)
+        feedback.pack_end(self.mode_retry, False, False, 0)
+        section.pack_start(feedback, False, False, 0)
+        self.mode_feedback = feedback
+        feedback.show_all()
+        feedback.set_no_show_all(True)
+        return section
 
-        routing = styled(box(spacing=12), "routing-row")
-        routing.pack_start(asset_icon("switch", 22), False, False, 0)
-        routing_text = box(True, 4)
-        routing_text.pack_start(label("Automatic switching", "section-title"), False, False, 0)
-        self.routing_hint = label("Switch to AirPods when you play audio here", "muted")
-        self.routing_hint.set_ellipsize(Pango.EllipsizeMode.END)
-        routing_text.pack_start(self.routing_hint, False, False, 0)
-        routing.pack_start(routing_text, True, True, 0)
+    def _build_routing(self):
+        section = styled(box(True, 5), "setting-section")
+        line = box(spacing=8)
+        line.pack_start(label("Automatic switching", "setting-title"), True, True, 0)
+        self.routing_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self.routing_switch.get_accessible().set_name("Automatic switching between devices")
+        self.routing_switch.connect("notify::active", self._routing_changed)
+        line.pack_end(self.routing_switch, False, False, 0)
+        section.pack_start(line, False, False, 0)
+        self.routing_hint = label("", "muted")
+        self.routing_hint.set_line_wrap(True)
+        self.routing_hint.set_max_width_chars(31)
+        section.pack_start(self.routing_hint, False, False, 0)
         self.routing_setup, _ = button("Set up", self._setup_routing)
+        self.routing_setup.set_halign(Gtk.Align.START)
         self.routing_setup.show_all()
         self.routing_setup.set_no_show_all(True)
         self.routing_setup.hide()
-        self.routing_setup.set_valign(Gtk.Align.CENTER)
-        routing.pack_start(self.routing_setup, False, False, 0)
-        self.routing_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-        self.routing_switch.get_accessible().set_name("Automatic switching between devices")
-        self.routing_switch.set_tooltip_text(
-            "Keep this computer's audio during idle requests from another device. "
-            "Switch when the other device reports audio playback. Phone calls take priority.")
-        self.routing_switch.connect("notify::active", self._routing_changed)
-        routing.pack_end(self.routing_switch, False, False, 0)
-        content.pack_start(routing, False, False, 0)
+        section.pack_start(self.routing_setup, False, False, 0)
+        return section
 
-        self.live_bar = styled(box(True, 9), "live-bar")
-        self.bluetooth_hint = label("", "muted")
-        self.bluetooth_hint.set_ellipsize(Pango.EllipsizeMode.END)
-        self.live_bar.pack_start(self.bluetooth_hint, False, False, 0)
-        self.live_controls = box(spacing=12)
+    def _build_connection(self):
+        section = styled(box(True, 9), "setting-section")
+        heading = box(spacing=8)
+        heading.pack_start(label("Detect case lid", "setting-title"), True, True, 0)
         self.scan_switch = Gtk.Switch(active=True, valign=Gtk.Align.CENTER)
         self.scan_switch.get_accessible().set_name("Detect case lid over Bluetooth")
         self.scan_switch.connect("notify::active", self._scan_changed)
-        self.live_controls.pack_start(label("Detect case lid", "muted"), False, False, 0)
-        self.live_controls.pack_start(self.scan_switch, False, False, 0)
+        heading.pack_end(self.scan_switch, False, False, 0)
+        section.pack_start(heading, False, False, 0)
         self.picker = Gtk.ComboBoxText()
+        for cell in self.picker.get_cells():
+            if isinstance(cell, Gtk.CellRendererText):
+                cell.set_properties(ellipsize=Pango.EllipsizeMode.END, max_width_chars=20)
         self.picker.set_no_show_all(True)
         self.picker.get_accessible().set_name("Paired AirPods")
         self.picker.connect("changed", self._select)
-        self.live_controls.pack_start(self.picker, True, True, 0)
+        section.pack_start(self.picker, False, False, 0)
+        self.bluetooth_hint = label("", "muted")
+        self.bluetooth_hint.set_ellipsize(Pango.EllipsizeMode.END)
+        section.pack_start(self.bluetooth_hint, False, False, 0)
+        actions = styled(box(spacing=6), "connection-actions")
         self.connect_button, self.connect_title = button("Bluetooth settings", self._connect_clicked)
-        self.live_controls.pack_end(self.connect_button, False, False, 0)
         self.audio_button, _ = button("Connect audio", self._connect_audio_clicked)
         self.audio_button.show_all()
         self.audio_button.set_no_show_all(True)
-        self.audio_button.hide()
-        self.live_controls.pack_end(self.audio_button, False, False, 0)
-        self.live_bar.pack_start(self.live_controls, False, False, 0)
-        content.pack_end(self.live_bar, False, False, 0)
-        self.live_bar.show_all()
-        self.live_bar.set_no_show_all(True)
+        actions.pack_start(self.connect_button, False, False, 0)
+        actions.pack_start(self.audio_button, False, False, 0)
+        section.pack_start(actions, False, False, 0)
+        section.show_all()
+        section.set_no_show_all(True)
+        return section
 
     def _schedule_layout(self, widget, allocation):
-        compact = allocation.width < 565
-        state_class(self.root, "compact", compact)
-        self.brand_title.set_visible(allocation.width >= 485)
+        if self.layout_width == allocation.width:
+            return
+        self.layout_width = allocation.width
+        if not self.layout_source:
+            self.layout_source = GLib.idle_add(self._apply_layout)
+
+    def _apply_layout(self):
+        # GTK must finish the current allocation before the viewport remeasures
+        # the stacked columns, especially when shrinking from a wide window.
+        self.layout_source = 0
+        wide = self.layout_width >= 780
+        orientation = Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL
+        if self.columns.get_orientation() != orientation:
+            self.columns.set_orientation(orientation)
+        width = min(385, round(self.layout_width * .35)) if wide else -1
+        if self.controls.get_size_request().width != width:
+            self.controls.set_size_request(width, -1)
+        state_class(self.root, "compact", not wide)
+        return GLib.SOURCE_REMOVE
 
     def _choose_mode(self, widget, mode):
         if not self.syncing_mode_options:
@@ -527,6 +580,7 @@ class Panel:
             return False
         index = modes.index(mode)
         targets = {Gdk.KEY_Left: index - 1, Gdk.KEY_Right: index + 1,
+                   Gdk.KEY_Up: index - 1, Gdk.KEY_Down: index + 1,
                    Gdk.KEY_Home: 0, Gdk.KEY_End: len(modes) - 1}
         if event.keyval not in targets:
             return False
@@ -535,12 +589,6 @@ class Panel:
         if target != mode:
             self.mode_bar.select(target)
         return True
-
-    def _align_mode_track(self, widget, allocation):
-        count = max(1, len(self.mode_bar.modes))
-        margin = max(0, round(allocation.width / (2 * count)) - 10)
-        self.mode_bar.set_margin_start(margin)
-        self.mode_bar.set_margin_end(margin)
 
     def _routing_changed(self, widget, spec):
         if not hasattr(self, "routing"):
@@ -909,6 +957,7 @@ class Panel:
                 mode_hint = "AirPods controls are unavailable."
             elif self.control != "ready":
                 mode_hint = "Waiting for AirPods controls."
+        self.mode_feedback.set_visible(not self.demo and bool(self.mode_message or self.control != "ready" or not telemetry.mode))
         self.mode_hint.set_text(mode_hint)
         self.mode_hint.set_tooltip_text(mode_hint)
         state_class(self.mode_hint, "pending", self.pending_mode is not None)
@@ -944,6 +993,9 @@ class Panel:
 
     def close(self):
         self.closed = True
+        if self.layout_source:
+            GLib.source_remove(self.layout_source)
+            self.layout_source = 0
         self.routing.close()
         self.backend.close()
         self._clear_near()
@@ -952,7 +1004,7 @@ class Panel:
 
 
 def load_style():
-    Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+    Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", False)
     provider = Gtk.CssProvider()
     provider.load_from_path(str(Path(__file__).with_name("style.css")))
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
@@ -980,7 +1032,7 @@ class Application(Gtk.Application):
             load_style()
             self.panel = Panel(self.initial_demo)
             self.window = Gtk.ApplicationWindow(application=self, title="LinuxPods")
-            self.window.set_default_size(720, 850)
+            self.window.set_default_size(980, 660)
             self.window.set_size_request(415, 430)
             self.window.set_titlebar(self.panel.header)
             self.window.set_icon_from_file(str(ICONS / "linuxpods.svg"))

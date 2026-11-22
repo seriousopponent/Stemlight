@@ -68,8 +68,7 @@ class Motion:
 class ProductScene(Gtk.Overlay):
     def __init__(self):
         super().__init__()
-        stage = Gtk.EventBox()
-        stage.get_style_context().add_class("product-stage")
+        stage = Gtk.Box()
         stage.set_size_request(300, 300)
         self.add(stage)
         self.set_hexpand(True)

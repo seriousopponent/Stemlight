@@ -56,6 +56,6 @@ if __name__ == '__main__':
         ('left-out', (True, False, True)),
         ('closed-pod-out', (False, False, True)),
     ):
-        capture(out, name, 720, 850, pose)
+        capture(out, name, 980, 660, pose)
     capture(out, 'narrow', 420, 650, (True, True, False))
     print(out)

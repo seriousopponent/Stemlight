@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="640" height="330" viewBox="0 0 640 330" preserveAspectRatio="none">
- <defs><pattern id="p" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r=".7" fill="#88ab99" opacity=".29"/></pattern>
- <radialGradient id="wash"><stop stop-color="#2e433b"/><stop offset="1" stop-color="#202e29"/></radialGradient></defs>
- <rect width="640" height="330" fill="url(#wash)"/><rect width="640" height="330" fill="url(#p)"/>
- <path d="M15 30V15h15m580 0h15v15M15 300v15h15m595-15v15h-15" fill="none" stroke="#85a594" opacity=".7"/>
-</svg>
