@@ -1,9 +1,13 @@
 """Park playback aimed at the built-in speaker while another device has the buds."""
 
 import json
+import logging
 import time
 
 from gi.repository import Gio, GLib
+
+
+log = logging.getLogger('freepods.speaker')
 
 
 def is_speaker(sink):
@@ -48,6 +52,7 @@ class SpeakerGuard:
             process = Gio.Subprocess.new(['pactl', 'subscribe'],
                                          Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
         except GLib.Error:
+            log.info('pactl subscribe unavailable; polling sinks instead')
             self._poll_fallback()
             return
         cancel = Gio.Cancellable()
@@ -63,6 +68,7 @@ class SpeakerGuard:
                 return
             if line is None:
                 # The sound server restarted or pactl exited. Keep protecting.
+                log.info('Sink monitor exited; polling sinks instead')
                 self.monitor = self.monitor_cancel = None
                 self._poll_fallback()
                 self._refresh()
@@ -98,7 +104,7 @@ class SpeakerGuard:
             try:
                 sinks = json.loads(output)
                 speakers = {s['name']: s['index'] for s in sinks if is_speaker(s)}
-                parked_names = {f'stem.handoff.{index}' for index in speakers.values()}
+                parked_names = {f'freepods.handoff.{index}' for index in speakers.values()}
                 playing = any(s.get('name') in parked_names and s.get('state') == 'RUNNING' for s in sinks)
             except (ValueError, TypeError, KeyError):
                 return
@@ -117,7 +123,7 @@ class SpeakerGuard:
     def _attach(self, name, index):
         # A smart filter is selected by WirePlumber before the first graph
         # link. Its input has no playback port leading to the real speaker.
-        group = f'stem.handoff.{index}'
+        group = f'freepods.handoff.{index}'
         props = {'factory.name': 'support.null-audio-sink', 'media.class': 'Audio/Sink',
                  'node.name': group, 'node.description': 'FreePods · Waiting for AirPods',
                  'node.link-group': group, 'filter.smart': True,
@@ -131,6 +137,7 @@ class SpeakerGuard:
         except GLib.Error:
             self._unavailable()
             return
+        log.info('Parking speaker output %s while another device has the AirPods', name)
         self.filters[name] = process
 
         def finished(child, result):
@@ -142,6 +149,7 @@ class SpeakerGuard:
 
     def _unavailable(self):
         if not self.warned:
+            log.warning('Speaker protection unavailable')
             self.warned = True
             self.report('Speaker protection unavailable · check PipeWire and WirePlumber')
 

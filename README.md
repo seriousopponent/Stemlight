@@ -33,9 +33,9 @@ Open **FreePods** from the application menu or run `~/.local/bin/freepods`.
 
 ### Setting up automatic switching
 
-Open **Live → Automatic switching**. If **Set up** appears, it offers to change the BlueZ DeviceID for simultaneous connections with Apple devices. The optional setup asks for administrator authorization through `pkexec`, backs up `/etc/bluetooth/main.conf` to `main.conf.airpods-panel.bak` and restarts Bluetooth. Existing Bluetooth connections briefly disconnect. A failed restart restores the previous configuration.
+Open **Live → Automatic switching**. If **Set up** appears, it offers to change the BlueZ DeviceID for simultaneous connections with Apple devices. The optional setup asks for administrator authorization through `pkexec`, backs up `/etc/bluetooth/main.conf` to `main.conf.freepods.bak` and restarts Bluetooth. Existing Bluetooth connections briefly disconnect. A failed restart restores the previous configuration.
 
-AirPods decide which events to report. FreePods sends the computer’s Bluetooth name after a handoff. In a live iPhone test the iOS banner still read “Moved to iPhone” while audio was playing from Linux. Not every app exposes MPRIS or the process information needed for automatic switching. The setting is stored in `~/.config/airpods-panel/preferences.json` for compatibility with previous installations.
+AirPods decide which events to report. FreePods sends the computer’s Bluetooth name after a handoff. In a live iPhone test the iOS banner still read “Moved to iPhone” while audio was playing from Linux. Not every app exposes MPRIS or the process information needed for automatic switching. The setting is stored in `~/.config/freepods/preferences.json`. Preferences saved under `~/.config/airpods-panel` by earlier versions move there automatically.
 
 ## Artwork and development
 
@@ -48,6 +48,6 @@ dbus-run-session -- env AIRPODS_TEST_PRIVATE_BUS=1 /usr/bin/python3 -m unittest 
 GDK_BACKEND=x11 /usr/bin/python3 tools/preview.py /tmp/freepods-preview
 ```
 
-Run UI tests within a graphical session. Set `STEM_TEST_PIPEWIRE=1` to include the live PipeWire handoff test, which creates temporary test outputs.
+Run UI tests within a graphical session. Start the app with `--debug` (or `FREEPODS_DEBUG=1`) to log control-channel packets, scanning and switching decisions to stderr; identity keys are never logged. Set `FREEPODS_TEST_PIPEWIRE=1` to include the live PipeWire handoff test, which creates temporary test outputs.
 
 FreePods is licensed under [GPL-3.0](LICENSE). AirPods is a trademark of Apple Inc. FreePods is an independent project.

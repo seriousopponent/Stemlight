@@ -2,6 +2,7 @@
 
 import errno
 import itertools
+import logging
 import os
 import queue
 import select
@@ -25,6 +26,12 @@ TRANSPORT = f"{BLUEZ}.MediaTransport1"
 AUDIO_SINK = "0000110b-0000-1000-8000-00805f9b34fb"
 MANAGER = "org.freedesktop.DBus.ObjectManager"
 PROPERTIES = "org.freedesktop.DBus.Properties"
+log = logging.getLogger("freepods.bluetooth")
+
+
+def describe(packet):
+    # Identity-key replies carry the accessory's IRK; never write it to a log.
+    return "<identity key reply>" if packet[4:6] == b"\x31\0" else packet.hex(" ")
 
 
 @dataclass(frozen=True)
@@ -115,10 +122,13 @@ class ControlLink:
                     raise OSError(status, os.strerror(status))
                 if self.stopped.is_set():
                     return
+                log.info("Control channel connected to %s", self.address)
                 self._session(channel)
         except OSError as error:
+            log.info("Control channel to %s closed: %s", self.address, error.strerror or error)
             self._deliver("closed", error.strerror or str(error))
         except Exception as error:  # noqa: BLE001 - a dead worker must still trigger a reconnect
+            log.exception("Control worker for %s failed", self.address)
             self._deliver("closed", f"Unexpected control error: {error}")
         finally:
             self.wake_reader.close()
@@ -137,6 +147,7 @@ class ControlLink:
                         _, _, command = self.commands.get_nowait()
                     except queue.Empty:
                         break
+                    log.debug("→ %s", describe(command))
                     channel.sendall(command)
                     refresh_at = time.monotonic() + 15
                 if time.monotonic() >= refresh_at:
@@ -156,6 +167,8 @@ class ControlLink:
                     packet = None
                 if packet == b"":
                     raise OSError("AirPods control channel closed.")
+                if packet:
+                    log.debug("← %s", describe(packet))
             if packet and len(packet) >= 6 and packet[4] in (9, 0x0e, 0x11, 0x2e):
                 self._deliver("packet", packet)
             if packet and (irk := proximity_irk(packet)) is not None:
@@ -182,6 +195,7 @@ class ControlLink:
                 # and mode. Keep listening instead of reopening a healthy link.
                 feature_reply = packet.startswith(FEATURES_ACK)
                 if not ready and (changed or feature_reply):
+                    log.info("Control channel ready")
                     ready = True
                     self._deliver("ready", True)
                 # An unchanged value is still a fresh response to a repeated command.
@@ -371,6 +385,7 @@ class Bluetooth:
                 or self.case_lids.get(path, (True,))[0]
                 or self.case_positions.get(path, ((None, None),))[0] != (True, True)):
             return GLib.SOURCE_REMOVE
+        log.info("Case closed with both buds inside; releasing the connection")
         self.parked.add(path)
         self._cancel_reconnect()
         if self.routing:
@@ -459,6 +474,7 @@ class Bluetooth:
         if target and not self.link and not self.reconnect_timer:
             delays = (1, 2, 5, 15, 30, 60)
             delay = delays[min(self.reconnect_attempts, len(delays) - 1)]
+            log.debug("Control reconnect in %d s (attempt %d)", delay, self.reconnect_attempts + 1)
             self.reconnect_timer = GLib.timeout_add_seconds(delay, self._auto_connect)
 
     def _can_reconnect(self, device):
@@ -600,6 +616,7 @@ class Bluetooth:
         if self.scan_path:
             previous, self.scan_path = self.scan_path, None
             self.scan_pending = True
+            log.info("Lid scanning stopped on %s", previous)
             def stopped(_, error):
                 self.scan_pending = False
                 self._scan(self.scan_wanted)
@@ -612,8 +629,10 @@ class Bluetooth:
         def started(_, error):
             self.scan_pending = False
             if error:
+                log.warning("Could not start lid scanning on %s: %s", wanted, error.message)
                 self.scan_blocked = wanted
             else:
+                log.info("Lid scanning started on %s", wanted)
                 self.scan_path = wanted
             self._scan(self.scan_wanted)
 

@@ -38,7 +38,7 @@ class SetupTests(unittest.TestCase):
                     system_setup.enable()
             self.assertEqual(path.read_text(), original)
             self.assertEqual(path.stat().st_mode & 0o777, 0o640)
-            self.assertEqual(path.with_name('main.conf.airpods-panel.bak').read_text(), original)
+            self.assertEqual(path.with_name('main.conf.freepods.bak').read_text(), original)
             self.assertEqual(service.call_count, 2)
 
     def test_repeated_setup_preserves_the_first_backup_and_does_not_restart_again(self):
@@ -51,5 +51,5 @@ class SetupTests(unittest.TestCase):
                 system_setup.enable()
                 system_setup.enable()
             self.assertTrue(multipoint_configured(path))
-            self.assertEqual(path.with_name('main.conf.airpods-panel.bak').read_text(), original)
+            self.assertEqual(path.with_name('main.conf.freepods.bak').read_text(), original)
             self.assertEqual(service.call_count, 1)

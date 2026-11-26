@@ -42,7 +42,7 @@ def configured_text(text):
 
 
 def atomic_write(path, text, mode):
-    fd, temporary = tempfile.mkstemp(prefix='.airpods-panel-', dir=path.parent)
+    fd, temporary = tempfile.mkstemp(prefix='.freepods-', dir=path.parent)
     try:
         with os.fdopen(fd, 'w') as file:
             file.write(text)
@@ -62,7 +62,7 @@ def enable():
         return
     original = CONFIG.read_text()
     mode = stat.S_IMODE(CONFIG.stat().st_mode)
-    backup = CONFIG.with_name('main.conf.airpods-panel.bak')
+    backup = CONFIG.with_name('main.conf.freepods.bak')
     if not backup.exists():
         shutil.copy2(CONFIG, backup)
     atomic_write(CONFIG, configured_text(original), mode)

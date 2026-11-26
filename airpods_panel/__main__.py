@@ -1,13 +1,20 @@
 """Run FreePods with the system Python on Pop!_OS."""
 
 import argparse
+import logging
+import os
 import sys
 
 
 def main():
     parser = argparse.ArgumentParser(prog="freepods", description="FreePods — AirPods controls for Linux")
     parser.add_argument("--demo", action="store_true", help="Open the animation preview")
-    parser.parse_args()
+    parser.add_argument("--debug", action="store_true",
+                        help="Log connection, protocol and routing details to stderr (or set FREEPODS_DEBUG=1)")
+    args = parser.parse_args()
+    debug = args.debug or os.environ.get("FREEPODS_DEBUG") == "1"
+    logging.basicConfig(level=logging.DEBUG if debug else logging.WARNING,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         import gi
         gi.require_version("Gtk", "3.0")

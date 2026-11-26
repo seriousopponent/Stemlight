@@ -1,13 +1,14 @@
 """AAP ownership exchange driven by new, corroborated MPRIS playback."""
 import json
+import logging
 import os
-import syslog
 import time
 from pathlib import Path
 from gi.repository import Gio, GLib
 from .protocol import HEADER
 from .speaker_guard import SpeakerGuard
 
+log = logging.getLogger('freepods.routing')
 PLAYER = 'org.mpris.MediaPlayer2.Player'
 PATH = '/org/mpris/MediaPlayer2'
 # Player discovery follows NameOwnerChanged and status follows PropertiesChanged.
@@ -152,6 +153,20 @@ def relay(target, fields):
     return HEADER + bytes((0x10, 0)) + bytes.fromhex(target.replace(':', ''))[::-1] + len(body).to_bytes(2, 'little') + body
 
 
+def migrate_preferences(legacy, current):
+    """Move preferences saved under the project's former name, once."""
+    if current.exists() or not legacy.exists():
+        return
+    try:
+        current.parent.mkdir(parents=True, exist_ok=True)
+        legacy.replace(current)
+        log.info('Moved preferences from %s to %s', legacy, current)
+        legacy.parent.rmdir()
+    except OSError:
+        # A non-empty legacy folder stays; an unreadable one keeps the defaults.
+        pass
+
+
 class PlaybackEdges:
     def __init__(self):
         self.previous = None
@@ -166,7 +181,12 @@ class PlaybackEdges:
 
 class AutomaticRouting:
     def __init__(self, bluetooth, report):
-        self.bluetooth, self.report = bluetooth, report
+        self.bluetooth = bluetooth
+
+        def logged_report(message):
+            log.info('%s', message)
+            report(message)
+        self.report = logged_report
         self.enabled = False
         self.active = False
         self.manual_hold = False
@@ -199,7 +219,9 @@ class AutomaticRouting:
         self.owner_subscription = 0
         self.processes = set()
         self.speaker_guard = SpeakerGuard(self._pactl, report)
-        self.settings = Path(GLib.get_user_config_dir()) / 'airpods-panel' / 'preferences.json'
+        config = Path(GLib.get_user_config_dir())
+        self.settings = config / 'freepods' / 'preferences.json'
+        migrate_preferences(config / 'airpods-panel' / 'preferences.json', self.settings)
         try:
             preferences = json.loads(self.settings.read_text())
             self.enabled = isinstance(preferences, dict) and preferences.get('automatic_switching') is True
@@ -634,8 +656,8 @@ class AutomaticRouting:
                     queued = self.bluetooth.send_routing(relay(previous_peer, {
                         'SmartRoutingKeyShowNearbyUI': True, 'localscore': 301, 'reason': 'hijackv2',
                         'audioRoutingScore': 301, 'audioRoutingSetOwnershipToFalse': True, 'remotescore': 301}))
-                    syslog.syslog(syslog.LOG_INFO if queued else syslog.LOG_WARNING,
-                                  'FreePods: handoff banner request ' + ('queued' if queued else 'could not be queued'))
+                    log.log(logging.INFO if queued else logging.WARNING,
+                            'Handoff banner request %s', 'queued' if queued else 'could not be queued')
             elif time.monotonic() - started < 3:
                 GLib.timeout_add(120, self._verify_handoff, current, player, pid, target_index, started,
                                  session, previous_peer)

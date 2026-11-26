@@ -1,0 +1,22 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unittest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GTK and audio tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-gi gir1.2-gtk-3.0 librsvg2-common python3-cryptography \
+            pulseaudio-utils dbus-x11 xvfb
+      - name: Run tests
+        # UI tests need a display; the MPRIS tests need a private session bus.
+        run: |
+          xvfb-run -a dbus-run-session -- env AIRPODS_TEST_PRIVATE_BUS=1 \
+            /usr/bin/python3 -m unittest discover -s tests -v

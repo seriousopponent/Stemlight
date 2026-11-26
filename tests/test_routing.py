@@ -586,8 +586,20 @@ class RoutingTests(unittest.TestCase):
         self.engine.set_enabled(False)
         self.assertIsNone(self.engine.request)
         self.assertFalse(self.engine._eligible(PLAYER_NAME, generation))
-        saved = json.loads((Path(self.directory.name) / 'airpods-panel/preferences.json').read_text())
+        saved = json.loads((Path(self.directory.name) / 'freepods/preferences.json').read_text())
         self.assertFalse(saved['automatic_switching'])
+
+    def test_preferences_from_the_former_name_are_moved_once(self):
+        root = Path(self.directory.name)
+        (root / 'freepods/preferences.json').unlink(missing_ok=True)
+        legacy = root / 'airpods-panel/preferences.json'
+        legacy.parent.mkdir(exist_ok=True)
+        legacy.write_text(json.dumps({'automatic_switching': True}))
+        engine = AutomaticRouting(Backend(), lambda _: None)
+        self.assertTrue(engine.enabled)
+        self.assertFalse(legacy.parent.exists())
+        self.assertTrue((root / 'freepods/preferences.json').exists())
+        engine.close()
 
     def test_enabling_routing_during_an_existing_phone_call_does_not_forget_it(self):
         self.engine.enabled = False

@@ -355,7 +355,7 @@ class Panel:
         self.set_demo(demo, animate=False)
 
     def _build(self):
-        self.root = styled(box(True), "airpods-panel")
+        self.root = styled(box(True), "freepods")
         self.header = self._build_header()
         self.scroll = Gtk.ScrolledWindow()
         self.scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)

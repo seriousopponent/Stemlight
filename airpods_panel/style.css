@@ -6,7 +6,7 @@
 @define-color blush #ecdbd8;
 @define-color warm #fff7ef;
 
-.airpods-panel, .panel-header {
+.freepods, .panel-header {
   background: @paper; color: @ink; font-family: "Inter", "Noto Sans", sans-serif;
   font-size: 13px;
 }
@@ -40,16 +40,16 @@
 }
 .setting-title {color: @ink; font-size: 14px; font-weight: 600; letter-spacing: -.25px;}
 .muted, .mode-value {color: @secondary; font-size: 12px;}
-.airpods-panel button, .panel-header button {
+.freepods button, .panel-header button {
   min-height: 23px; padding: 4px 11px; border: 1px solid @rule; border-radius: 5px;
   box-shadow: none; background: transparent; color: @ink; text-shadow: none;
   font-weight: 500; font-size: 12px;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
-.airpods-panel button:hover, .panel-header button:hover { background-color: #eadfd5; border-color: #ae928d; }
-.airpods-panel button:active, .panel-header button:active { background-color: #ddc9c5; }
-.airpods-panel button:focus, .panel-header button:focus { outline: 2px solid #985364; outline-offset: -3px; }
-.airpods-panel button:disabled { color: #887e78; }
+.freepods button:hover, .panel-header button:hover { background-color: #eadfd5; border-color: #ae928d; }
+.freepods button:active, .panel-header button:active { background-color: #ddc9c5; }
+.freepods button:focus, .panel-header button:focus { outline: 2px solid #985364; outline-offset: -3px; }
+.freepods button:disabled { color: #887e78; }
 .panel-header button.titlebutton { padding: 3px; min-width: 21px; border: none; }
 .view-switch {background: #ebe4db; padding: 2px; border-radius: 15px;}
 .view-switch button {min-height: 20px; padding: 2px 12px; color: #756761; font-size: 11px; border-radius: 13px; border-color: transparent;}
@@ -96,10 +96,10 @@ button.mode-pending:checked .selection-dot {background: #b66a2e;}
 .listening-bar:disabled {opacity: .45;}
 .mode-value.pending {color: #8d4c21;}
 .setting-section {padding: 13px 0; border-top: 1px solid @rule;}
-.airpods-panel switch {background: #d8cfc5; border: 1px solid #c4b6ad; min-width: 36px; min-height: 19px; padding: 2px; border-radius: 13px; color: transparent; font-size: 0;}
-.airpods-panel switch slider {min-height: 16px; min-width: 16px; border: none; border-radius: 50%; background: @warm; box-shadow: 0 1px 2px rgba(50,22,24,.16);}
-.airpods-panel switch:checked {background: @wine; border-color: @wine;}
-.airpods-panel switch:focus {outline: 2px solid @wine; outline-offset: 2px;}
-.airpods-panel switch:disabled {opacity: .55;}
-.airpods-panel scrollbar {background: @paper;}
-.airpods-panel scrollbar slider {background: #bcafa6; border-radius: 4px; min-width: 4px;}
+.freepods switch {background: #d8cfc5; border: 1px solid #c4b6ad; min-width: 36px; min-height: 19px; padding: 2px; border-radius: 13px; color: transparent; font-size: 0;}
+.freepods switch slider {min-height: 16px; min-width: 16px; border: none; border-radius: 50%; background: @warm; box-shadow: 0 1px 2px rgba(50,22,24,.16);}
+.freepods switch:checked {background: @wine; border-color: @wine;}
+.freepods switch:focus {outline: 2px solid @wine; outline-offset: 2px;}
+.freepods switch:disabled {opacity: .55;}
+.freepods scrollbar {background: @paper;}
+.freepods scrollbar slider {background: #bcafa6; border-radius: 4px; min-width: 4px;}
