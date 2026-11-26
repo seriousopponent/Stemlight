@@ -90,7 +90,7 @@ class ProductScene(Gtk.Overlay):
         files.extend(("focus-left-40.png", "focus-right-40.png"))
         self.vector_cache = None
         if not all((self.product_dir / name).is_file() for name in files):
-            self.vector_cache = TemporaryDirectory(prefix="linuxpods-art-")
+            self.vector_cache = TemporaryDirectory(prefix="freepods-art-")
             self.connect("destroy", lambda *_: self.vector_cache.cleanup())
         for _ in range(3):
             layer = Gtk.Box(hexpand=True, vexpand=True)

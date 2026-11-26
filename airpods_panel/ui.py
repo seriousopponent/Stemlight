@@ -1,4 +1,4 @@
-"""LinuxPods desktop controls and hardware-independent preview."""
+"""FreePods desktop controls and hardware-independent preview."""
 
 import shutil
 import subprocess
@@ -386,9 +386,9 @@ class Panel:
         header.set_decoration_layout(":minimize,maximize,close")
         header.set_has_subtitle(False)
         brand = box(spacing=9)
-        brand.set_tooltip_text("LinuxPods")
-        brand.pack_start(asset_icon("linuxpods", 25), False, False, 0)
-        brand.pack_start(label("LinuxPods", "brand-title"), False, False, 0)
+        brand.set_tooltip_text("FreePods")
+        brand.pack_start(asset_icon("freepods", 25), False, False, 0)
+        brand.pack_start(label("FreePods", "brand-title"), False, False, 0)
         header.pack_start(brand)
         view = styled(box(), "view-switch")
         self.live_button, _ = button("Live", lambda _: self.set_demo(False))
@@ -1028,14 +1028,14 @@ class Application(Gtk.Application):
 
     def do_activate(self):
         if self.panel is None:
-            GLib.set_application_name("LinuxPods")
+            GLib.set_application_name("FreePods")
             load_style()
             self.panel = Panel(self.initial_demo)
-            self.window = Gtk.ApplicationWindow(application=self, title="LinuxPods")
+            self.window = Gtk.ApplicationWindow(application=self, title="FreePods")
             self.window.set_default_size(980, 660)
             self.window.set_size_request(415, 430)
             self.window.set_titlebar(self.panel.header)
-            self.window.set_icon_from_file(str(ICONS / "linuxpods.svg"))
+            self.window.set_icon_from_file(str(ICONS / "freepods.svg"))
             self.window.add(self.panel.root)
             self.window.connect("destroy", self._closed)
             self.window.show_all()

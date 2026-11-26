@@ -72,7 +72,7 @@ class SpeakerGuard:
         # link. Its input has no playback port leading to the real speaker.
         group = f'stem.handoff.{index}'
         props = {'factory.name': 'support.null-audio-sink', 'media.class': 'Audio/Sink',
-                 'node.name': group, 'node.description': 'LinuxPods · Waiting for AirPods',
+                 'node.name': group, 'node.description': 'FreePods · Waiting for AirPods',
                  'node.link-group': group, 'filter.smart': True,
                  'filter.smart.target': json.dumps({'node.name': name}),
                  'priority.session': 1, 'node.virtual': True, 'object.linger': False,

@@ -1,11 +1,11 @@
-"""Run LinuxPods with the system Python on Pop!_OS."""
+"""Run FreePods with the system Python on Pop!_OS."""
 
 import argparse
 import sys
 
 
 def main():
-    parser = argparse.ArgumentParser(description="LinuxPods — AirPods controls for Linux")
+    parser = argparse.ArgumentParser(prog="freepods", description="FreePods — AirPods controls for Linux")
     parser.add_argument("--demo", action="store_true", help="Open the animation preview")
     parser.parse_args()
     try:

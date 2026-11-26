@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+# Keep the desktop ID stable so upgrades update the existing shortcut and dock pins.
 APP_ID = "io.github.seriousopponent.LinuxPods"
 
 
@@ -23,18 +24,18 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     data = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
-    launcher = Path.home() / '.local/bin/linuxpods'
+    launcher = Path.home() / '.local/bin/freepods'
     launcher.parent.mkdir(parents=True, exist_ok=True)
     launcher.write_text('#!/bin/sh\nexec ' + shlex.quote(str(root / 'run.sh')) + ' "$@"\n')
     launcher.chmod(0o755)
     icon = data / 'icons/hicolor/scalable/apps' / (APP_ID + '.svg')
     icon.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(root / 'airpods_panel/assets/icons/linuxpods.svg', icon)
+    shutil.copyfile(root / 'airpods_panel/assets/icons/freepods.svg', icon)
     app = data / 'applications' / (APP_ID + '.desktop')
     app.parent.mkdir(parents=True, exist_ok=True)
     app.write_text(f"""[Desktop Entry]
 Type=Application
-Name=LinuxPods
+Name=FreePods
 Comment=AirPods battery, listening modes and automatic switching
 Exec={exec_path(launcher)}
 Icon={APP_ID}

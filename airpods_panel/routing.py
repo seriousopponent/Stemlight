@@ -596,7 +596,7 @@ class AutomaticRouting:
                         'SmartRoutingKeyShowNearbyUI': True, 'localscore': 301, 'reason': 'hijackv2',
                         'audioRoutingScore': 301, 'audioRoutingSetOwnershipToFalse': True, 'remotescore': 301}))
                     syslog.syslog(syslog.LOG_INFO if queued else syslog.LOG_WARNING,
-                                  'LinuxPods: handoff banner request ' + ('queued' if queued else 'could not be queued'))
+                                  'FreePods: handoff banner request ' + ('queued' if queued else 'could not be queued'))
             elif time.monotonic() - started < 3:
                 GLib.timeout_add(120, self._verify_handoff, current, player, pid, target_index, started,
                                  session, previous_peer)

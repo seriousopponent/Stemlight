@@ -1,1 +1,1 @@
-"""LinuxPods, native AirPods controls for Linux."""
+"""FreePods, native AirPods controls for Linux."""
