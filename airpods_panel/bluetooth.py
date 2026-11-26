@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from gi.repository import Gio, GLib
 
+from .battery import BatteryProvider, headline_level
 from .protocol import (
     AAP_PSM, AAP_UUID, FEATURES, FEATURES_ACK, HANDSHAKE, HANDSHAKE_ACK,
     NOTIFICATIONS, Accessory, mode_command, read_proximity, reported_mode,
@@ -242,6 +243,7 @@ class Bluetooth:
         # AAP reports both buds outside the case: lid broadcasts are irrelevant
         # until one returns, so LE scanning can stop to save power.
         self.pods_out = False
+        self.battery = None
 
     def start(self):
         try:
@@ -255,6 +257,10 @@ class Bluetooth:
             (BLUEZ, PROPERTIES, "PropertiesChanged", self._changed),
             ("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", self._owner),
         )
+        try:
+            self.battery = BatteryProvider(self.bus)
+        except GLib.Error as error:
+            log.info("Desktop battery reporting unavailable: %s", error.message)
         for sender, interface, member, callback in signals:
             argument = BLUEZ if member == "NameOwnerChanged" else None
             self.subscriptions.append(self.bus.signal_subscribe(
@@ -288,6 +294,8 @@ class Bluetooth:
             self.scan_path = self.scan_blocked = None
             self._publish()
         if new:
+            if self.battery:
+                self.battery.bluez_restarted()
             self._refresh()
 
     def _added(self, bus, sender, path, interface, name, parameters):
@@ -522,6 +530,9 @@ class Bluetooth:
             return
         if kind == 'telemetry' and self.selected:
             self._case_state(self.selected, positions=(value.left.in_case, value.right.in_case))
+            if self.battery:
+                device = self.objects.get(self.selected, {}).get(DEVICE, {})
+                self.battery.set(device.get("Adapter"), self.selected, headline_level(value))
             pods_out = value.left.in_case is False and value.right.in_case is False
             if pods_out != self.pods_out:
                 self.pods_out = pods_out
@@ -529,6 +540,7 @@ class Bluetooth:
         if kind == "closed":
             self.ready = False
             self.pods_out = False
+            self._withdraw_battery()
             link.close()
             self.link = None
             self._reconcile(self._devices())
@@ -541,10 +553,17 @@ class Bluetooth:
             self.routing.link_changed(kind)
         self.on_control(kind, value)
 
+    def _withdraw_battery(self):
+        # Without a live control channel the level would only grow stale.
+        if self.battery:
+            for device in tuple(self.battery.levels):
+                self.battery.set(None, device, None)
+
     def _stop_link(self):
         self._cancel_reconnect()
         self.ready = False
         self.pods_out = False
+        self._withdraw_battery()
         if self.link:
             self.link.close()
             self.link = None
@@ -656,6 +675,9 @@ class Bluetooth:
             self.case_timer = 0
         self._cancel_reconnect()
         self._stop_link()
+        if self.battery:
+            self.battery.close()
+            self.battery = None
         if self.bus:
             for subscription in self.subscriptions:
                 self.bus.signal_unsubscribe(subscription)

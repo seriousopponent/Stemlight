@@ -7,6 +7,8 @@ from pathlib import Path
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
+from . import desktop
+from .battery import LowBatteryWatch
 from .bluetooth import Bluetooth
 from .protocol import Mode, Part, Telemetry
 from .scene import Motion, ProductScene
@@ -344,6 +346,7 @@ class Panel:
         self.ble_lid = None
         self.last_pod_positions = [None, None]
         self.syncing_picker = False
+        self.low_battery = LowBatteryWatch(self._notify_low_battery)
         self.backend = Bluetooth(self._devices, self._control, self._advertisement)
         self.backend_started = False
         self.closed = False
@@ -373,6 +376,7 @@ class Panel:
         self.controls.pack_start(self._build_modes(), False, False, 0)
         self.controls.pack_start(self._build_batteries(), False, False, 0)
         self.controls.pack_start(self._build_routing(), False, False, 0)
+        self.controls.pack_start(self._build_background(), False, False, 0)
         self.live_bar = self._build_connection()
         self.controls.pack_start(self.live_bar, False, False, 0)
         self.columns.pack_start(self.controls, False, True, 0)
@@ -516,6 +520,46 @@ class Panel:
         self.routing_setup.hide()
         section.pack_start(self.routing_setup, False, False, 0)
         return section
+
+    def _build_background(self):
+        section = styled(box(True, 5), "setting-section")
+        line = box(spacing=8)
+        line.pack_start(label("Run in background", "setting-title"), True, True, 0)
+        self.background_switch = Gtk.Switch(active=desktop.runs_in_background(), valign=Gtk.Align.CENTER)
+        self.background_switch.get_accessible().set_name("Keep running after the window closes and start at login")
+        self.background_switch.connect("notify::active", self._background_changed)
+        line.pack_end(self.background_switch, False, False, 0)
+        section.pack_start(line, False, False, 0)
+        self.background_hint = label("", "muted")
+        self.background_hint.set_line_wrap(True)
+        self.background_hint.set_max_width_chars(31)
+        section.pack_start(self.background_hint, False, False, 0)
+        self._background_report()
+        return section
+
+    def _background_report(self, error=False):
+        text = ("Could not update the login item" if error else
+                "Battery, low-battery alerts and switching stay active after you close the window. "
+                "Starts at login · Ctrl+Q quits" if self.background_switch.get_active() else
+                "Closing the window quits FreePods")
+        self.background_hint.set_text(text)
+
+    def _background_changed(self, widget, spec):
+        try:
+            desktop.set_runs_in_background(widget.get_active())
+        except OSError:
+            self._background_report(error=True)
+            return
+        self._background_report()
+
+    def _notify_low_battery(self, levels):
+        application = Gio.Application.get_default()
+        if application is None:
+            return
+        notification = Gio.Notification.new("AirPods battery low")
+        notification.set_body(f"{levels} remaining")
+        notification.set_icon(Gio.ThemedIcon.new("battery-caution-symbolic"))
+        application.send_notification("low-battery", notification)
 
     def _build_connection(self):
         section = styled(box(True, 9), "setting-section")
@@ -783,6 +827,7 @@ class Panel:
             return
         if kind == "telemetry":
             self.telemetry = value
+            self.low_battery.update(value)
             removed = False
             for index, position in enumerate((value.left.in_case, value.right.in_case)):
                 if position is not None:
@@ -1013,34 +1058,83 @@ def load_style():
 
 class Application(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id="io.github.seriousopponent.LinuxPods",
+        super().__init__(application_id=desktop.APP_ID,
                          flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.initial_demo = False
         self.panel = None
+        self.window = None
+        self.held = False
+
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        quit_action = Gio.SimpleAction.new("quit", None)
+        quit_action.connect("activate", lambda *_: self.shutdown_panel())
+        self.add_action(quit_action)
+        self.set_accels_for_action("app.quit", ["<Control>q"])
 
     def do_command_line(self, command_line):
-        demo = "--demo" in command_line.get_arguments()
+        arguments = command_line.get_arguments()
+        if "--quit" in arguments:
+            self.shutdown_panel()
+            return 0
+        demo = "--demo" in arguments
         if self.panel is not None:
             self.panel.set_demo(demo)
         self.initial_demo = demo
+        if "--background" in arguments:
+            # Login start: run the backend without opening a window.
+            self._build_window()
+            if not self.window.get_visible():
+                self._hold()
+            return 0
         self.activate()
         return 0
 
+    def _build_window(self):
+        if self.panel is not None:
+            return
+        GLib.set_application_name("FreePods")
+        load_style()
+        self.panel = Panel(self.initial_demo)
+        self.window = Gtk.ApplicationWindow(application=self, title="FreePods")
+        self.window.set_default_size(980, 660)
+        self.window.set_size_request(415, 430)
+        self.window.set_titlebar(self.panel.header)
+        self.window.set_icon_from_file(str(ICONS / "freepods.svg"))
+        self.window.add(self.panel.root)
+        self.window.connect("delete-event", self._delete)
+        self.window.connect("destroy", self._closed)
+        self.panel.root.show_all()
+
     def do_activate(self):
-        if self.panel is None:
-            GLib.set_application_name("FreePods")
-            load_style()
-            self.panel = Panel(self.initial_demo)
-            self.window = Gtk.ApplicationWindow(application=self, title="FreePods")
-            self.window.set_default_size(980, 660)
-            self.window.set_size_request(415, 430)
-            self.window.set_titlebar(self.panel.header)
-            self.window.set_icon_from_file(str(ICONS / "freepods.svg"))
-            self.window.add(self.panel.root)
-            self.window.connect("destroy", self._closed)
-            self.window.show_all()
+        self._build_window()
+        if self.held:
+            self.held = False
+            self.release()
         self.window.present()
 
+    def _hold(self):
+        if not self.held:
+            self.held = True
+            self.hold()
+
+    def _delete(self, window, event):
+        if self.panel and desktop.runs_in_background():
+            window.hide()
+            self._hold()
+            return True
+        return False
+
+    def shutdown_panel(self):
+        if self.window is not None:
+            self.window.destroy()
+        if self.held:
+            self.held = False
+            self.release()
+        self.quit()
+
     def _closed(self, widget):
-        self.panel.close()
+        if self.panel is not None:
+            self.panel.close()
         self.panel = None
+        self.window = None

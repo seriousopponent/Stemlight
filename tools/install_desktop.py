@@ -43,11 +43,15 @@ Terminal=false
 StartupNotify=true
 Categories=AudioVideo;Audio;
 Keywords=AirPods;Bluetooth;Headphones;ANC;
-Actions=Preview;
+Actions=Preview;Quit;
 
 [Desktop Action Preview]
 Name=Animation preview
 Exec={exec_path(launcher)} --demo
+
+[Desktop Action Quit]
+Name=Quit
+Exec={exec_path(launcher)} --quit
 """)
     if args.desktop:
         path = Path.home() / 'Desktop'

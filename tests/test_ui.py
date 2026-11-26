@@ -1,3 +1,4 @@
+from pathlib import Path
 import time
 import tempfile
 import unittest
@@ -13,10 +14,10 @@ gi.require_version("GdkPixbuf", "2.0")
 
 from gi.repository import Gdk, GLib, Gtk
 
-from airpods_panel.protocol import Mode, Proximity, Telemetry
+from airpods_panel.protocol import Mode, Part, Proximity, Telemetry
 from airpods_panel.bluetooth import Device
 from airpods_panel.scene import Motion
-from airpods_panel.ui import Panel, load_style
+from airpods_panel.ui import Application, Panel, load_style
 
 
 class MotionTests(unittest.TestCase):
@@ -334,3 +335,41 @@ class PreviewTests(unittest.TestCase):
         self.assertGreater(scene.geometry_keys[2][0], centered[0] * .208)
         scene.pose(True, True, True, animate=False)
         self.assertEqual(scene.geometry_keys[0], centered)
+
+    def test_background_switch_creates_and_removes_the_login_item(self):
+        item = Path(self.config_dir.name) / 'autostart/io.github.seriousopponent.LinuxPods.desktop'
+        self.assertFalse(self.panel.background_switch.get_active())
+        self.panel.background_switch.set_active(True)
+        self.assertIn('--background', item.read_text())
+        self.assertIn('Starts at login', self.panel.background_hint.get_text())
+        self.panel.background_switch.set_active(False)
+        self.assertFalse(item.exists())
+        self.assertEqual(self.panel.background_hint.get_text(), 'Closing the window quits FreePods')
+
+    def test_low_earbud_battery_sends_one_desktop_notification(self):
+        application = Mock()
+        self.panel.demo = False
+        with patch('airpods_panel.ui.Gio.Application.get_default', return_value=application):
+            for level in (21, 19, 17):
+                self.panel._control('telemetry', Telemetry(Part(level, False, False), Part(70, False, False)))
+        application.send_notification.assert_called_once()
+        identifier, notification = application.send_notification.call_args.args
+        self.assertEqual(identifier, 'low-battery')
+
+
+@unittest.skipUnless(Gtk.init_check()[0], "GTK display unavailable")
+class BackgroundLifecycleTests(unittest.TestCase):
+    def test_closing_hides_and_holds_only_when_running_in_background(self):
+        application = Application()
+        application.panel = object()
+        window = Mock()
+        with patch('airpods_panel.ui.desktop.runs_in_background', return_value=False):
+            self.assertFalse(application._delete(window, None))
+        window.hide.assert_not_called()
+        with patch('airpods_panel.ui.desktop.runs_in_background', return_value=True), \
+             patch.object(application, 'hold') as hold:
+            self.assertTrue(application._delete(window, None))
+            self.assertTrue(application._delete(window, None))
+        window.hide.assert_called()
+        hold.assert_called_once()
+        self.assertTrue(application.held)

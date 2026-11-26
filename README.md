@@ -31,6 +31,9 @@ Open **FreePods** from the application menu or run `~/.local/bin/freepods`.
 - **Automatic switching.** Start audible playback in an MPRIS player to take over from another device. FreePods checks the player’s process and live audio stream before moving it. Playback already running at startup does not request a handoff. Another device can take over when it reports actual playback. Muted scrolling depends on the media activity that the phone reports. A call or explicit request to switch back takes priority.
 - **Speaker handoff.** With WirePlumber 0.5, PipeWire, `pactl`, `pw-cli` and `setpriv`, FreePods temporarily parks the built-in speaker output while waiting for the AirPods. Other sounds directed there are also silent during that interval. The speaker becomes available again once the player’s streams reach the AirPods, or when switching is disabled or the app closes.
 
+- **Desktop battery and alerts.** While the control channel is connected, FreePods reports the emptier earbud’s level to BlueZ, so it appears in the desktop’s Bluetooth and power menus. An earbud at 20 % or below outside the case triggers one notification until it charges or recovers.
+- **Run in background.** Keeps battery reporting, alerts and switching active after the window closes, and starts FreePods without a window at login. Reopen it from the application menu. Press Ctrl+Q or run `freepods --quit` to stop it.
+
 ### Setting up automatic switching
 
 Open **Live → Automatic switching**. If **Set up** appears, it offers to change the BlueZ DeviceID for simultaneous connections with Apple devices. The optional setup asks for administrator authorization through `pkexec`, backs up `/etc/bluetooth/main.conf` to `main.conf.freepods.bak` and restarts Bluetooth. Existing Bluetooth connections briefly disconnect. A failed restart restores the previous configuration.
