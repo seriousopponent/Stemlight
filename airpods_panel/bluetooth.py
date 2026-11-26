@@ -45,11 +45,36 @@ class ControlLink:
         self.stopped = threading.Event()
         self.commands = queue.PriorityQueue(maxsize=32)
         self.command_sequence = itertools.count()
+        # The worker sleeps in select() until the accessory, a queued command
+        # or close() wakes it, instead of polling the socket several times a second.
+        self.wake_reader, self.wake_writer = socket.socketpair()
+        self.wake_reader.setblocking(False)
+        self.wake_writer.setblocking(False)
         self.thread = threading.Thread(target=self._run, name="airpods-aap", daemon=True)
         self.thread.start()
 
     def close(self):
         self.stopped.set()
+        self._wake()
+        self.wake_writer.close()
+
+    def _wake(self):
+        try:
+            self.wake_writer.send(b"\0")
+        except OSError:
+            # Closed, or already holding unread wake bytes.
+            pass
+
+    def _wait(self, channel, timeout):
+        """Return True when the channel is readable; drain any wake-up bytes."""
+        readable, _, _ = select.select([channel, self.wake_reader], [], [], timeout)
+        if self.wake_reader in readable:
+            try:
+                while self.wake_reader.recv(64):
+                    pass
+            except OSError:
+                pass
+        return channel in readable
 
     def send_mode(self, mode):
         return self.send_packet(mode_command(mode))
@@ -60,6 +85,7 @@ class ControlLink:
             self.commands.put_nowait((priority, next(self.command_sequence), packet))
         except queue.Full:
             return False
+        self._wake()
         return True
 
     def _deliver(self, kind, value):
@@ -80,9 +106,10 @@ class ControlLink:
                 while status in (errno.EINPROGRESS, errno.EALREADY, errno.EWOULDBLOCK):
                     if self.stopped.is_set():
                         return
-                    if time.monotonic() >= deadline:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
                         raise TimeoutError("AirPods control connection timed out.")
-                    if select.select([], [channel], [], 0.2)[1]:
+                    if select.select([self.wake_reader], [channel], [], remaining)[1]:
                         status = channel.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
                 if status:
                     raise OSError(status, os.strerror(status))
@@ -91,34 +118,44 @@ class ControlLink:
                 self._session(channel)
         except OSError as error:
             self._deliver("closed", error.strerror or str(error))
+        except Exception as error:  # noqa: BLE001 - a dead worker must still trigger a reconnect
+            self._deliver("closed", f"Unexpected control error: {error}")
+        finally:
+            self.wake_reader.close()
 
     def _session(self, channel):
         accessory = Accessory()
         ready = False
         phase = "handshake"
         deadline = time.monotonic() + 4
-        channel.settimeout(0.2)
         channel.sendall(HANDSHAKE)
         refresh_at = time.monotonic() + 15
         while not self.stopped.is_set():
             if ready:
-                try:
-                    _, _, command = self.commands.get_nowait()
-                except queue.Empty:
-                    if time.monotonic() >= refresh_at:
-                        # Some buds close an idle control-only session while a
-                        # second host plays. Refresh the telemetry subscription.
-                        channel.sendall(NOTIFICATIONS)
-                        refresh_at = time.monotonic() + 15
-                else:
+                while True:
+                    try:
+                        _, _, command = self.commands.get_nowait()
+                    except queue.Empty:
+                        break
                     channel.sendall(command)
                     refresh_at = time.monotonic() + 15
-            try:
-                packet = channel.recv(4096)
-            except socket.timeout:
-                packet = None
-            if packet == b"":
-                raise OSError("AirPods control channel closed.")
+                if time.monotonic() >= refresh_at:
+                    # Some buds close an idle control-only session while a
+                    # second host plays. Refresh the telemetry subscription.
+                    channel.sendall(NOTIFICATIONS)
+                    refresh_at = time.monotonic() + 15
+            # Sleep until the next protocol deadline unless something arrives.
+            wake_at = refresh_at if ready else deadline
+            if not ready or phase != "listening":
+                wake_at = min(wake_at, deadline)
+            packet = None
+            if self._wait(channel, max(0.0, wake_at - time.monotonic())):
+                try:
+                    packet = channel.recv(4096)
+                except (BlockingIOError, InterruptedError, socket.timeout):
+                    packet = None
+                if packet == b"":
+                    raise OSError("AirPods control channel closed.")
             if packet and len(packet) >= 6 and packet[4] in (9, 0x0e, 0x11, 0x2e):
                 self._deliver("packet", packet)
             if packet and (irk := proximity_irk(packet)) is not None:
@@ -188,6 +225,9 @@ class Bluetooth:
         self.case_position_times = {}
         self.parked = set()
         self.case_timer = 0
+        # AAP reports both buds outside the case: lid broadcasts are irrelevant
+        # until one returns, so LE scanning can stop to save power.
+        self.pods_out = False
 
     def start(self):
         try:
@@ -396,11 +436,18 @@ class Bluetooth:
             self.link.send_packet(PROXIMITY_KEY_REQUEST)
         self._reconcile(self._devices())
 
-    def _reconcile(self, devices):
-        device = next((item for item in devices if item.path == self.selected), None)
+    def _scan_needed(self):
+        return (self.active and self.lid_detection and self.available
+                and not (self.ready and self.pods_out))
+
+    def _update_scan(self, device):
         powered = [path for path, values in self.objects.items() if values.get(ADAPTER, {}).get("Powered")]
         scan = device.adapter if device and device.adapter in powered else next(iter(powered), None)
-        self._scan(scan if self.active and self.lid_detection and self.available else None)
+        self._scan(scan if self._scan_needed() else None)
+
+    def _reconcile(self, devices):
+        device = next((item for item in devices if item.path == self.selected), None)
+        self._update_scan(device)
         target = device.path if self._can_reconnect(device) else None
         if target != self.link_address:
             self._stop_link()
@@ -459,8 +506,13 @@ class Bluetooth:
             return
         if kind == 'telemetry' and self.selected:
             self._case_state(self.selected, positions=(value.left.in_case, value.right.in_case))
+            pods_out = value.left.in_case is False and value.right.in_case is False
+            if pods_out != self.pods_out:
+                self.pods_out = pods_out
+                self._update_scan(next((item for item in self._devices() if item.path == self.selected), None))
         if kind == "closed":
             self.ready = False
+            self.pods_out = False
             link.close()
             self.link = None
             self._reconcile(self._devices())
@@ -476,6 +528,7 @@ class Bluetooth:
     def _stop_link(self):
         self._cancel_reconnect()
         self.ready = False
+        self.pods_out = False
         if self.link:
             self.link.close()
             self.link = None

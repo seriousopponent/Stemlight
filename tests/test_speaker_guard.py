@@ -7,7 +7,7 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import Mock, patch
 
-from gi.repository import GLib
+from gi.repository import Gio, GLib
 
 from airpods_panel.speaker_guard import SpeakerGuard, is_speaker
 
@@ -31,6 +31,29 @@ class SpeakerGuardTests(unittest.TestCase):
             callbacks.pop()('[{"name":"alsa_output.internal","active_port":"speaker","index":8}]')
             attach.assert_not_called()
 
+
+    def test_sink_events_trigger_a_refresh_and_a_closed_monitor_falls_back_to_polling(self):
+        reads = []
+        guard = SpeakerGuard(lambda args, callback: reads.append(args) or callback('[]'), Mock())
+        real = Gio.Subprocess.new
+        events = "Event 'change' on sink-input #9\nEvent 'change' on sink #3\nEvent 'new' on sink #4\n"
+        with patch('airpods_panel.speaker_guard.Gio.Subprocess.new',
+                   side_effect=lambda argv, flags: real(['printf', events], flags)):
+            guard.arm()
+        self.assertEqual(len(reads), 1)
+        self.assertFalse(guard.watch)
+        end = time.monotonic() + 2
+        while time.monotonic() < end and not guard.watch:
+            GLib.MainContext.default().iteration(False)
+            time.sleep(.005)
+        try:
+            # Two sink events, debounced into one read, then EOF re-reads and polls.
+            self.assertTrue(guard.watch)
+            self.assertIsNone(guard.monitor)
+            self.assertGreaterEqual(len(reads), 2)
+        finally:
+            guard.release()
+        self.assertFalse(guard.watch or guard.debounce or guard.expiry)
 
 @unittest.skipUnless(os.environ.get('STEM_TEST_PIPEWIRE') == '1', 'Requires a live WirePlumber 0.5 graph')
 class PipeWireHandoffTest(unittest.TestCase):

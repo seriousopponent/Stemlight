@@ -24,6 +24,10 @@ class SpeakerGuard:
         self.report = report
         self.filters = {}
         self.watch = 0
+        self.expiry = 0
+        self.debounce = 0
+        self.monitor = None
+        self.monitor_cancel = None
         self.disconnected_at = None
         self.session = None
         self.reading = False
@@ -35,8 +39,51 @@ class SpeakerGuard:
             return
         self.session = object()
         self.warned = False
-        self.watch = GLib.timeout_add_seconds(3, self._refresh)
+        self._monitor(self.session)
         self._refresh()
+
+    def _monitor(self, session):
+        # React to sink changes instead of listing sinks every few seconds.
+        try:
+            process = Gio.Subprocess.new(['pactl', 'subscribe'],
+                                         Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
+        except GLib.Error:
+            self._poll_fallback()
+            return
+        cancel = Gio.Cancellable()
+        self.monitor, self.monitor_cancel = process, cancel
+        stream = Gio.DataInputStream.new(process.get_stdout_pipe())
+
+        def line_ready(source, result):
+            try:
+                line, _ = source.read_line_finish_utf8(result)
+            except GLib.Error:
+                line = None
+            if self.session is not session or cancel.is_cancelled():
+                return
+            if line is None:
+                # The sound server restarted or pactl exited. Keep protecting.
+                self.monitor = self.monitor_cancel = None
+                self._poll_fallback()
+                self._refresh()
+                return
+            if ' on sink #' in line or ' on server' in line:
+                self._refresh_soon()
+            source.read_line_async(GLib.PRIORITY_DEFAULT, cancel, line_ready)
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, cancel, line_ready)
+
+    def _poll_fallback(self):
+        if not self.watch:
+            self.watch = GLib.timeout_add_seconds(3, self._refresh)
+
+    def _refresh_soon(self):
+        # One sink change produces several events; read the graph once.
+        if not self.debounce:
+            def run():
+                self.debounce = 0
+                self._refresh()
+                return GLib.SOURCE_REMOVE
+            self.debounce = GLib.timeout_add(150, run)
 
     def _refresh(self):
         if self.reading:
@@ -103,14 +150,30 @@ class SpeakerGuard:
         # same device time to reconnect before restoring normal speaker use.
         if self.session is not None and self.disconnected_at is None:
             self.disconnected_at = time.monotonic()
+            if not self.expiry:
+                self.expiry = GLib.timeout_add_seconds(5, self._check_expiry)
+
+    def _check_expiry(self):
+        if self.session is None or self.disconnected_at is None:
+            self.expiry = 0
+            return GLib.SOURCE_REMOVE
+        if time.monotonic() - self.disconnected_at >= 45:
+            self._refresh()
+        return GLib.SOURCE_CONTINUE
 
     def release(self):
         self.session = None
         self.disconnected_at = None
         self.reading = False
-        if self.watch:
-            GLib.source_remove(self.watch)
-            self.watch = 0
+        for name in ('watch', 'expiry', 'debounce'):
+            if getattr(self, name):
+                GLib.source_remove(getattr(self, name))
+                setattr(self, name, 0)
+        if self.monitor_cancel:
+            self.monitor_cancel.cancel()
+        if self.monitor:
+            self.monitor.force_exit()
+        self.monitor = self.monitor_cancel = None
         filters, self.filters = self.filters, {}
         for process in filters.values():
             process.force_exit()

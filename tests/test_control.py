@@ -2,6 +2,7 @@ import itertools
 import queue
 import socket
 import threading
+import time
 import unittest
 from contextlib import contextmanager
 
@@ -17,6 +18,7 @@ class ControlSessionTests(unittest.TestCase):
         link.command_sequence = itertools.count()
         events = []
         link._deliver = lambda kind, value: events.append((kind, value))
+        link._wait = lambda channel, timeout: True
         responses = [HANDSHAKE_ACK, FEATURES_ACK, mode_command(Mode.TRANSPARENT), mode_command(Mode.TRANSPARENT)]
         class Channel:
             def settimeout(self, _):
@@ -42,6 +44,7 @@ class ControlSessionTests(unittest.TestCase):
             if kind == 'ready':
                 link.stopped.set()
         link._deliver = delivered
+        link._wait = lambda channel, timeout: True
         replies = iter((HANDSHAKE_ACK, FEATURES_ACK))
         class Channel:
             def settimeout(self, _): pass
@@ -69,6 +72,9 @@ class ControlSessionTests(unittest.TestCase):
                 if value.mode == Mode.TRANSPARENT:
                     link.stopped.set()
         link._deliver = delivered
+        link.wake_reader, link.wake_writer = socket.socketpair()
+        link.wake_reader.setblocking(False)
+        link.wake_writer.setblocking(False)
         with _pair() as (host, accessory):
             accessory.settimeout(2)
             def run():
@@ -95,8 +101,39 @@ class ControlSessionTests(unittest.TestCase):
                 self.assertEqual(states, [None, Mode.TRANSPARENT])
                 self.assertFalse(failures)
             finally:
-                link.stopped.set()
+                link.close()
                 worker.join(.3)
+                link.wake_reader.close()
+
+    def test_close_wakes_an_idle_session_immediately(self):
+        link = ControlLink.__new__(ControlLink)
+        link.stopped = threading.Event()
+        link.commands = queue.PriorityQueue(maxsize=32)
+        link.command_sequence = itertools.count()
+        link.wake_reader, link.wake_writer = socket.socketpair()
+        link.wake_reader.setblocking(False)
+        link.wake_writer.setblocking(False)
+        ready = threading.Event()
+        link._deliver = lambda kind, value: ready.set() if kind == 'ready' else None
+        with _pair() as (host, accessory):
+            worker = threading.Thread(target=link._session, args=(host,), daemon=True)
+            worker.start()
+            try:
+                accessory.settimeout(2)
+                self.assertEqual(accessory.recv(4096), HANDSHAKE)
+                accessory.sendall(HANDSHAKE_ACK)
+                self.assertEqual(accessory.recv(4096), FEATURES)
+                accessory.sendall(FEATURES_ACK)
+                self.assertTrue(ready.wait(1))
+                # The idle session now sleeps until its 15 s refresh.
+                started = time.monotonic()
+                link.close()
+                worker.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertLess(time.monotonic() - started, .5)
+            finally:
+                link.stopped.set()
+                link.wake_reader.close()
 
 
 @contextmanager

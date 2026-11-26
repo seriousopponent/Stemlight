@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from gi.repository import Gio, GLib
 
 from airpods_panel.protocol import HEADER
-from airpods_panel.routing import (AutomaticRouting, PlaybackEdges, OWN, RELEASE, PLAYER, PATH,
+from airpods_panel.routing import (IDLE_POLL_MS, AutomaticRouting, PlaybackEdges, OWN, RELEASE, PLAYER, PATH,
                                    decode_fields, matching_sink, matching_streams, relay)
 
 LOCAL = 'AA:BB:CC:DD:EE:01'
@@ -659,3 +659,32 @@ class SessionBusTests(unittest.TestCase):
                 engine.close()
                 Gio.bus_unown_name(name)
                 bus.unregister_object(registration)
+
+    def test_a_new_player_is_discovered_from_its_bus_name_without_waiting_for_a_poll(self):
+        if os.environ.get('AIRPODS_TEST_PRIVATE_BUS') != '1':
+            self.skipTest('Requires the isolated D-Bus test session')
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        def pump(seconds):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                while GLib.MainContext.default().pending():
+                    GLib.MainContext.default().iteration(False)
+                time.sleep(.002)
+        with tempfile.TemporaryDirectory() as directory, patch('airpods_panel.routing.GLib.get_user_config_dir', return_value=directory):
+            engine = AutomaticRouting(Backend(), lambda _: None)
+            engine.enabled = True
+            name = 0
+            try:
+                engine.set_active(True)
+                pump(.15)
+                self.assertEqual(engine.timer_interval, IDLE_POLL_MS)
+                self.assertNotIn(PLAYER_NAME, engine.player_subscriptions)
+                name = Gio.bus_own_name_on_connection(bus, PLAYER_NAME, Gio.BusNameOwnerFlags.NONE, None, None)
+                pump(.3)
+                self.assertIn(PLAYER_NAME, engine.player_subscriptions)
+                engine.set_active(False)
+                self.assertFalse(engine.timer or engine.owner_subscription)
+            finally:
+                engine.close()
+                if name:
+                    Gio.bus_unown_name(name)

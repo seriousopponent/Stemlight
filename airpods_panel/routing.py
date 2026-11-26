@@ -10,6 +10,10 @@ from .speaker_guard import SpeakerGuard
 
 PLAYER = 'org.mpris.MediaPlayer2.Player'
 PATH = '/org/mpris/MediaPlayer2'
+# Player discovery follows NameOwnerChanged and status follows PropertiesChanged.
+# The timer only expires pending requests and repairs a missed signal.
+FAST_POLL_MS = 650
+IDLE_POLL_MS = 5000
 OWN = HEADER + bytes((9, 0, 6, 1, 0, 0, 0))
 RELEASE = HEADER + bytes((9, 0, 6, 0, 0, 0, 0))
 
@@ -191,6 +195,8 @@ class AutomaticRouting:
         self.closed = False
         self.bus = None
         self.timer = 0
+        self.timer_interval = 0
+        self.owner_subscription = 0
         self.processes = set()
         self.speaker_guard = SpeakerGuard(self._pactl, report)
         self.settings = Path(GLib.get_user_config_dir()) / 'airpods-panel' / 'preferences.json'
@@ -230,9 +236,10 @@ class AutomaticRouting:
         self.player_pids.clear()
         # The accessory's current call/source state survives preference changes.
         # Only a link reset makes those observations stale.
-        if self.timer:
-            GLib.source_remove(self.timer)
-            self.timer = 0
+        self._stop_timer()
+        if self.owner_subscription:
+            self.bus.signal_unsubscribe(self.owner_subscription)
+            self.owner_subscription = 0
         if (active and self.enabled and not self.manual_hold and not self.case_closed
                 and self.audio_source and self.audio_source != self.bluetooth.local_address()):
             self.speaker_guard.arm()
@@ -245,11 +252,33 @@ class AutomaticRouting:
                 except GLib.Error:
                     self.report('Could not access media players')
                     return
-            self.timer = GLib.timeout_add(650, self._poll)
+            self.owner_subscription = self.bus.signal_subscribe(
+                'org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged', '/org/freedesktop/DBus',
+                'org.mpris.MediaPlayer2', Gio.DBusSignalFlags.MATCH_ARG0_NAMESPACE, self._players_changed)
             self._poll()
             self.report('Waiting for playback')
         else:
             self.report('Manually disconnected · reconnect to resume' if self.manual_hold else 'Switch to AirPods when you play audio here')
+
+    def _stop_timer(self):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+            self.timer_interval = 0
+
+    def _retime(self):
+        # Pending requests need prompt expiry reports; otherwise rely on signals.
+        if not self.owner_subscription:
+            return
+        interval = FAST_POLL_MS if self.request or self.awaiting else IDLE_POLL_MS
+        if interval != self.timer_interval:
+            self._stop_timer()
+            self.timer_interval = interval
+            self.timer = GLib.timeout_add(interval, self._poll)
+
+    def _players_changed(self, *args):
+        if not self.closed and self.active and self.enabled and not self.manual_hold:
+            self._poll()
 
     def hold(self, paused):
         self.manual_hold = paused
@@ -354,7 +383,15 @@ class AutomaticRouting:
 
     def _poll(self):
         if self.closed or not self.active or not self.enabled or self.manual_hold:
+            self.timer = self.timer_interval = 0
             return GLib.SOURCE_REMOVE
+        self._refresh_players()
+        interval = self.timer_interval
+        self._retime()
+        # _retime() installed a new source when the cadence changed.
+        return GLib.SOURCE_CONTINUE if self.timer_interval == interval and self.timer else GLib.SOURCE_REMOVE
+
+    def _refresh_players(self):
         now = time.monotonic()
         if self.request and now - self.request[1] > 9:
             self.request = None
@@ -471,6 +508,7 @@ class AutomaticRouting:
                 self.report('Pair your AirPods first')
                 return
             self.request = (player, time.monotonic(), pid, self.bluetooth.selected)
+            self._retime()
             self.report('Switching to this computer…')
             if self.bluetooth.ready:
                 self._claim()
@@ -501,6 +539,7 @@ class AutomaticRouting:
                     'audioRoutingScore': 301, 'audioRoutingSetOwnershipToFalse': True, 'remotescore': 301}))
         if self.bluetooth.send_routing(OWN):
             self.awaiting = time.monotonic()
+            self._retime()
             self.claimed = True
             self.transfer = self.request
             self.request = None

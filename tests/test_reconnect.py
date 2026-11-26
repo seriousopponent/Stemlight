@@ -56,6 +56,24 @@ class ReconnectionTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(self.delays, [1])
 
+    def test_lid_scanning_pauses_while_both_buds_are_out_and_resumes_on_return(self):
+        from airpods_panel.protocol import Part, Telemetry
+        self.reconcile()
+        self.backend._auto_connect()
+        link = self.backend.link
+        self.backend._control_event(link, 'ready', True)
+        self.backend._scan.reset_mock()
+        out = Telemetry(left=Part(80, False, False), right=Part(80, False, False))
+        self.backend._control_event(link, 'telemetry', out)
+        self.backend._scan.assert_called_once_with(None)
+        self.backend._scan.reset_mock()
+        self.backend._control_event(link, 'telemetry', Telemetry(left=Part(80, False, True), right=out.right))
+        self.backend._scan.assert_called_once_with(ADAPTER_PATH)
+        self.backend._control_event(link, 'telemetry', out)
+        self.backend._scan.reset_mock()
+        self.backend._control_event(link, 'closed', 'gone')
+        self.assertEqual(self.backend._scan.call_args.args, (ADAPTER_PATH,))
+
     def test_missing_device_retries_control_with_backoff(self):
         self.reconcile()
         for _ in range(6):
