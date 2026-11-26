@@ -11,6 +11,11 @@ def ease(value):
     return value * value * (3 - 2 * value)
 
 
+def detachment(position):
+    """How far a pod has left its socket; it stays registered to the case until clear of the rim."""
+    return ease(min(1, max(0, (position - .45) / .55)))
+
+
 def blend(a, b, amount):
     return tuple(x + (y - x) * amount for x, y in zip(a, b))
 
@@ -31,8 +36,7 @@ def composition(width, height, left, right, focus):
         target = (size, width * (.61 + sign * .16 * other) - center[0] * size,
                   height * .43 - center[1] * size)
         # Keep a seated pod registered to the case until it has cleared the rim.
-        detached = ease(min(1, max(0, (position - .45) / .55)))
-        layers.append(blend(case, target, detached))
+        layers.append(blend(case, target, detachment(position)))
     return layers
 
 
@@ -105,6 +109,7 @@ class ProductScene(Gtk.Overlay):
             self.providers.append(provider)
             self.geometry_providers.append(geometry)
         self.keys = [None] * 3
+        self.on_paint = None  # called after every painted frame, for attached overlays
         self.geometry_keys = [None] * 3
         self.connect("size-allocate", self._resized)
         self.connect("map", lambda _: self._paint())
@@ -177,13 +182,7 @@ class ProductScene(Gtk.Overlay):
         if self.keys[index] != key:
             self.keys[index] = key
             art = f'focus-{group}' if group in ('left', 'right') and number == 40 else group
-            if self.vector_cache:
-                file = Path(self.vector_cache.name) / f'{art}-{number:02}.svg'
-                if not file.exists():
-                    file.write_text(frame_svg(art, number), encoding='utf-8')
-            else:
-                file = self.product_dir / f'{art}-{number:02}.png'
-            uri = file.as_uri()
+            uri = self.art_path(art, number).as_uri()
             self.providers[index].load_from_data((
                 '.product-layer { background-image: url("' + uri + '"); '
                 'background-repeat: no-repeat; }'
@@ -202,6 +201,25 @@ class ProductScene(Gtk.Overlay):
                 f'.product-layer {{ background-size: {width}px {height}px; '
                 f'background-position: {x}px {y}px; }}').encode())
 
+    def geometry(self):
+        """The current camera transforms and part positions, following the animation."""
+        now = self._time()
+        opened, left, right = (motion.sample(now) for motion in self.channels[:3])
+        allocation = self.get_allocation()
+        return {"transforms": composition(allocation.width, allocation.height, left, right,
+                                          self.focus.sample(now)),
+                "lid": opened, "left_out": detachment(left), "right_out": detachment(right),
+                "vector": self.vector_cache is not None}
+
+    def art_path(self, art, number):
+        """The image for one frame: the local render, or the generated vector artwork."""
+        if self.vector_cache:
+            file = Path(self.vector_cache.name) / f'{art}-{number:02}.svg'
+            if not file.exists():
+                file.write_text(frame_svg(art, number), encoding='utf-8')
+            return file
+        return self.product_dir / f'{art}-{number:02}.png'
+
     def _paint(self):
         now = self._time()
         opened, left, right = (motion.sample(now) for motion in self.channels[:3])
@@ -210,3 +228,5 @@ class ProductScene(Gtk.Overlay):
         self._layer(0, "case", opened, transforms[0])
         self._layer(1, "seated-left" if left < .001 else "left", opened if left < .001 else left, transforms[1])
         self._layer(2, "seated-right" if right < .001 else "right", opened if right < .001 else right, transforms[2])
+        if self.on_paint:
+            self.on_paint()

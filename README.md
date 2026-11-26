@@ -13,7 +13,7 @@ sudo apt install bluez python3-gi python3-gi-cairo gir1.2-gtk-3.0 librsvg2-commo
 ./run.sh
 ```
 
-Pair your AirPods in the desktop’s Bluetooth settings and open FreePods. To explore the controls without connecting to a device, run `./run.sh --demo` or turn on **Preview** in the menu; click a battery ring to open the case or move an earbud. Preview battery percentages are sample data.
+Pair your AirPods in the desktop’s Bluetooth settings and open FreePods. To explore the controls without connecting to a device, run `./run.sh --demo` or turn on **Preview** in the menu; click the case to open it, a side of the case to take out an earbud, or an earbud to put it back. Preview battery percentages are sample data.
 
 To install the application menu entry and a desktop shortcut, keep the checkout in place and run the installer as your normal user.
 
@@ -25,10 +25,10 @@ Open **FreePods** from the application menu or run `~/.local/bin/freepods`.
 
 ## Controls
 
-FreePods uses a dark interface built for GTK. Battery rings, the listening-mode selector and the product view animate only while something changes and follow the desktop’s reduced-motion setting. Messages appear only when something needs attention. Settings and connection actions live in the menu at the top right.
+FreePods uses a dark interface built for GTK. The battery levels, the listening-mode selector and the product view animate only while something changes and follow the desktop’s reduced-motion setting. Messages appear only when something needs attention. Settings and connection actions live in the menu at the top right.
 
 - **Listening mode.** Click a mode, drag the pill or use the arrow keys. A drag sends one request on release. The pill pulses while the earbuds confirm a change, shakes if they do not, and a **Retry** button appears. **Off** appears when supported.
-- **Battery and position.** The control channel reports charge and earbud position. While an earbud or the case charges, light flows along its ring toward a glowing tip; a ripple marks the moment charging starts. Nearby Bluetooth advertisements can supply approximate levels, shown with ≈. **Detect case lid** enables Bluetooth scanning. The app associates rotating addresses with the paired device using an identity key held in memory. Unknown values appear as a dash.
+- **Battery and position.** Levels are painted onto the product: an earbud out of the case fills its stem with light up to its charge, and the case fills its front face. Earbuds resting in the case print their level on the case, and the reading moves to the stem as an earbud lifts out. While the case charges, the light ripples and bubbles rise through it. Nearby Bluetooth advertisements can supply approximate levels, shown with ≈. **Detect case lid** enables Bluetooth scanning. The app associates rotating addresses with the paired device using an identity key held in memory. Unknown values appear as a dash.
 - **Case and connection.** With lid detection on, a confirmed closed case with both buds inside pauses local AirPods playback and releases the connection. Reopening or removing an earbud allows the control channel to reconnect. **Connect audio** opens the audio profile manually. **Disconnect** suspends automatic reconnection for the session.
 - **Automatic switching.** Start audible playback in an MPRIS player to take over from another device. FreePods checks the player’s process and live audio stream before moving it. Playback already running at startup does not request a handoff. Another device can take over when it reports actual playback. Muted scrolling depends on the media activity that the phone reports. A call or explicit request to switch back takes priority.
 - **Speaker handoff.** With WirePlumber 0.5, PipeWire, `pactl`, `pw-cli` and `setpriv`, FreePods temporarily parks the built-in speaker output while waiting for the AirPods. Other sounds directed there are also silent during that interval. The speaker becomes available again once the player’s streams reach the AirPods, or when switching is disabled or the app closes.

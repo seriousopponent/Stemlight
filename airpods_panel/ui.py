@@ -14,7 +14,7 @@ from .protocol import Mode, Part, Telemetry
 from .routing import AutomaticRouting
 from .scene import ProductScene
 from .system_setup import multipoint_configured
-from .widgets import BatteryRing, Glow, ModeSelector
+from .widgets import BatteryLayer, Glow, ModeSelector
 
 ICONS = Path(__file__).with_name("assets") / "icons"
 MODE_NAMES = {Mode.CANCEL: "Noise Cancellation", Mode.TRANSPARENT: "Transparency",
@@ -122,22 +122,18 @@ class Panel:
         self.scene.set_size_request(280, 250)
         stage.add_overlay(self.scene)
         stage.set_overlay_pass_through(self.scene, True)
+        # Battery levels are painted straight onto the case and earbuds.
+        self.batteries = BatteryLayer(self.scene)
+        stage.add_overlay(self.batteries)
         page.pack_start(stage, True, True, 0)
+        gauges = self.batteries.gauges
+        self.left_ring, self.right_ring, self.case_ring = gauges["left"], gauges["right"], gauges["case"]
+        for delay, gauge in zip((.12, .24, 0), (self.left_ring, self.right_ring, self.case_ring)):
+            gauge.delay = delay
+        self.battery_rows = [self.left_ring, self.right_ring, self.case_ring]
 
         self.controls = styled(box(True, 18), "controls")
         self.controls.set_halign(Gtk.Align.CENTER)
-        rings = box(spacing=10)
-        rings.set_homogeneous(True)
-        rings.set_halign(Gtk.Align.CENTER)
-        self.battery_rows = [BatteryRing("left", "Left earbud"), BatteryRing("case", "Case"),
-                             BatteryRing("right", "Right earbud")]
-        for delay, ring in zip((0, .08, .16), self.battery_rows):
-            ring.delay = delay
-            rings.pack_start(ring, False, False, 0)
-        # Telemetry order stays left, right, case.
-        self.left_ring, self.case_ring, self.right_ring = self.battery_rows
-        self.battery_rows = [self.left_ring, self.right_ring, self.case_ring]
-        self.controls.pack_start(rings, False, False, 0)
         self.mode_bar = ModeSelector(self._set_mode, MODE_NAMES, MODE_LABELS)
         self.controls.pack_start(self.mode_bar, False, False, 0)
         page.pack_start(self.controls, False, False, 0)
@@ -307,8 +303,9 @@ class Panel:
         state_class(self.root, "preview", demo)
         self.live_bar.set_visible(not demo)
         self.bluetooth_hint.set_visible(not demo)
-        for ring, channel in ((self.left_ring, 1), (self.right_ring, 2), (self.case_ring, 0)):
-            ring.set_interactive((lambda channel=channel: self._motion(channel)) if demo else None)
+        for gauge, channel in ((self.left_ring, 1), (self.right_ring, 2), (self.case_ring, 0)):
+            gauge.on_activate = (lambda channel=channel: self._motion(channel)) if demo else None
+        self.batteries.set_interactive(bool(demo))
         self._clear_near()
         self._reset_telemetry()
         self.mode_bar.cancel()
@@ -687,10 +684,8 @@ class Panel:
         telemetry = self.demo_telemetry if self.demo else self.near[1] if approximate else self.telemetry
         if self.demo:
             title, status = "AirPods Pro 3", "Preview"
-            lid, left, right = self.demo_pose
-            self.case_ring.set_tooltip_text("Open or close the case")
-            self.left_ring.set_tooltip_text("Take out or return the left earbud")
-            self.right_ring.set_tooltip_text("Take out or return the right earbud")
+            self.batteries.set_tooltip_text("Click the case to open it, a side of the case to take "
+                                            "out an earbud, an earbud to put it back")
         elif approximate:
             title, status = "Nearby AirPods", "Nearby"
         else:
