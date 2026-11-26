@@ -14,10 +14,10 @@ gi.require_version("GdkPixbuf", "2.0")
 
 from gi.repository import Gdk, GLib, Gtk
 
-from airpods_panel.protocol import Mode, Part, Proximity, Telemetry
-from airpods_panel.bluetooth import Device
-from airpods_panel.scene import Motion
-from airpods_panel.ui import Application, Panel, load_style
+from stemlight.protocol import Mode, Part, Proximity, Telemetry
+from stemlight.bluetooth import Device
+from stemlight.scene import Motion
+from stemlight.ui import Application, Panel, load_style
 
 
 class MotionTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class PreviewTests(unittest.TestCase):
 
     def setUp(self):
         self.config_dir = tempfile.TemporaryDirectory()
-        self.config_patch = patch('airpods_panel.routing.GLib.get_user_config_dir', return_value=self.config_dir.name)
+        self.config_patch = patch('stemlight.routing.GLib.get_user_config_dir', return_value=self.config_dir.name)
         self.config_patch.start()
         self.panel = Panel(True)
         self.window = Gtk.OffscreenWindow()
@@ -426,7 +426,7 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(scene.geometry_keys[0], centered)
 
     def test_background_switch_creates_and_removes_the_login_item(self):
-        item = Path(self.config_dir.name) / 'autostart/io.github.seriousopponent.LinuxPods.desktop'
+        item = Path(self.config_dir.name) / 'autostart/io.github.seriousopponent.Stemlight.desktop'
         self.assertFalse(self.panel.background_switch.get_active())
         self.panel.background_switch.set_active(True)
         self.assertIn('--background', item.read_text())
@@ -435,10 +435,21 @@ class PreviewTests(unittest.TestCase):
         self.assertFalse(item.exists())
         self.assertFalse(self.panel.background_hint.get_visible())
 
+    def test_login_item_from_the_former_name_carries_over(self):
+        from stemlight import desktop
+        folder = Path(self.config_dir.name) / 'autostart'
+        folder.mkdir(exist_ok=True)
+        old = folder / 'io.github.seriousopponent.LinuxPods.desktop'
+        old.write_text('[Desktop Entry]\n')
+        desktop.migrate_login_item()
+        self.assertFalse(old.exists())
+        self.assertTrue(desktop.runs_in_background())
+        self.assertIn('--background', desktop.autostart_file().read_text())
+
     def test_low_earbud_battery_sends_one_desktop_notification(self):
         application = Mock()
         self.panel.demo = False
-        with patch('airpods_panel.ui.Gio.Application.get_default', return_value=application):
+        with patch('stemlight.ui.Gio.Application.get_default', return_value=application):
             for level in (21, 19, 17):
                 self.panel._control('telemetry', Telemetry(Part(level, False, False), Part(70, False, False)))
         application.send_notification.assert_called_once()
@@ -452,10 +463,10 @@ class BackgroundLifecycleTests(unittest.TestCase):
         application = Application()
         application.panel = object()
         window = Mock()
-        with patch('airpods_panel.ui.desktop.runs_in_background', return_value=False):
+        with patch('stemlight.ui.desktop.runs_in_background', return_value=False):
             self.assertFalse(application._delete(window, None))
         window.hide.assert_not_called()
-        with patch('airpods_panel.ui.desktop.runs_in_background', return_value=True), \
+        with patch('stemlight.ui.desktop.runs_in_background', return_value=True), \
              patch.object(application, 'hold') as hold:
             self.assertTrue(application._delete(window, None))
             self.assertTrue(application._delete(window, None))

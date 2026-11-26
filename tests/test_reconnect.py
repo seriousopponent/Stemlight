@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from unittest.mock import patch
 
-from airpods_panel.bluetooth import ADAPTER, DEVICE, Bluetooth
+from stemlight.bluetooth import ADAPTER, DEVICE, Bluetooth
 
 ADAPTER_PATH = '/org/bluez/hci0'
 DEVICE_PATH = ADAPTER_PATH + '/dev_AA_BB_CC_DD_EE_FF'
@@ -13,7 +13,7 @@ class ReconnectionTests(unittest.TestCase):
     def setUp(self):
         self.events, self.calls, self.delays = [], [], []
         self.backend = Bluetooth(lambda *args: None, lambda *args: self.events.append(args), lambda *args: None)
-        self.link_factory = patch('airpods_panel.bluetooth.ControlLink', side_effect=lambda *args: Mock()).start()
+        self.link_factory = patch('stemlight.bluetooth.ControlLink', side_effect=lambda *args: Mock()).start()
         self.backend._scan = Mock()
         self.backend.bus = object()
         self.backend.active = self.backend.available = True
@@ -28,8 +28,8 @@ class ReconnectionTests(unittest.TestCase):
         def timer(delay, callback):
             self.delays.append(delay)
             return len(self.delays)
-        self.timer = patch('airpods_panel.bluetooth.GLib.timeout_add_seconds', side_effect=timer).start()
-        self.remove = patch('airpods_panel.bluetooth.GLib.source_remove').start()
+        self.timer = patch('stemlight.bluetooth.GLib.timeout_add_seconds', side_effect=timer).start()
+        self.remove = patch('stemlight.bluetooth.GLib.source_remove').start()
         self.addCleanup(patch.stopall)
 
     def reconcile(self):
@@ -57,7 +57,7 @@ class ReconnectionTests(unittest.TestCase):
         self.assertEqual(self.delays, [1])
 
     def test_lid_scanning_pauses_while_both_buds_are_out_and_resumes_on_return(self):
-        from airpods_panel.protocol import Part, Telemetry
+        from stemlight.protocol import Part, Telemetry
         self.reconcile()
         self.backend._auto_connect()
         link = self.backend.link
@@ -128,7 +128,7 @@ class ReconnectionTests(unittest.TestCase):
         backend._publish = lambda: None
         backend.routing = SimpleNamespace(manual_hold=False, set_case_closed=Mock(), link_changed=Mock())
         callbacks = []
-        with patch('airpods_panel.bluetooth.GLib.timeout_add', side_effect=lambda ms, fn, *args: callbacks.append((fn,args)) or len(callbacks)):
+        with patch('stemlight.bluetooth.GLib.timeout_add', side_effect=lambda ms, fn, *args: callbacks.append((fn,args)) or len(callbacks)):
             backend._case_state(DEVICE_PATH, False, (True, True))
             self.assertEqual(len(callbacks), 1)
             fn,args=callbacks[0]; fn(*args)
@@ -145,7 +145,7 @@ class ReconnectionTests(unittest.TestCase):
 
     def test_one_pod_out_or_reopening_during_debounce_never_disconnects(self):
         callbacks = []
-        with patch('airpods_panel.bluetooth.GLib.timeout_add', side_effect=lambda ms, fn, *args: callbacks.append((fn,args)) or len(callbacks)):
+        with patch('stemlight.bluetooth.GLib.timeout_add', side_effect=lambda ms, fn, *args: callbacks.append((fn,args)) or len(callbacks)):
             self.backend._case_state(DEVICE_PATH, False, (True, False))
             self.assertEqual(callbacks, [])
             self.backend._case_state(DEVICE_PATH, False, (True, True))

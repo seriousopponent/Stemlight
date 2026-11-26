@@ -1,4 +1,4 @@
-"""Run FreePods with the system Python on Pop!_OS."""
+"""Run Stemlight with the system Python on Pop!_OS."""
 
 import argparse
 import logging
@@ -7,15 +7,15 @@ import sys
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="freepods", description="FreePods — AirPods controls for Linux")
+    parser = argparse.ArgumentParser(prog="stemlight", description="Stemlight — AirPods controls for Linux")
     parser.add_argument("--demo", action="store_true", help="Open the animation preview")
     parser.add_argument("--background", action="store_true",
                         help="Start without opening a window (used at login)")
-    parser.add_argument("--quit", action="store_true", help="Quit a running FreePods")
+    parser.add_argument("--quit", action="store_true", help="Quit a running Stemlight")
     parser.add_argument("--debug", action="store_true",
-                        help="Log connection, protocol and routing details to stderr (or set FREEPODS_DEBUG=1)")
+                        help="Log connection, protocol and routing details to stderr (or set STEMLIGHT_DEBUG=1)")
     args = parser.parse_args()
-    debug = args.debug or os.environ.get("FREEPODS_DEBUG") == "1"
+    debug = args.debug or os.environ.get("STEMLIGHT_DEBUG") == "1"
     logging.basicConfig(level=logging.DEBUG if debug else logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:

@@ -6,8 +6,8 @@ import time
 import unittest
 from contextlib import contextmanager
 
-from airpods_panel.bluetooth import ControlLink
-from airpods_panel.protocol import HANDSHAKE, HANDSHAKE_ACK, FEATURES, FEATURES_ACK, NOTIFICATIONS, Mode, mode_command
+from stemlight.bluetooth import ControlLink
+from stemlight.protocol import HANDSHAKE, HANDSHAKE_ACK, FEATURES, FEATURES_ACK, NOTIFICATIONS, Mode, mode_command
 
 
 class ControlSessionTests(unittest.TestCase):
@@ -148,7 +148,7 @@ def _pair():
 
 class LogRedactionTests(unittest.TestCase):
     def test_identity_key_replies_are_never_written_to_the_debug_log(self):
-        from airpods_panel.bluetooth import describe
+        from stemlight.bluetooth import describe
         reply = bytes.fromhex('040004003100010100100000') + bytes(range(1, 17))
         self.assertEqual(describe(reply), '<identity key reply>')
         self.assertEqual(describe(HANDSHAKE_ACK + b'\0\0'), '01 00 04 00 00 00')

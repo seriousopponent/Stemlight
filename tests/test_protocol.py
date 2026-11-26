@@ -1,6 +1,6 @@
 import unittest
 
-from airpods_panel.protocol import (Accessory, Mode, mode_command, read_proximity,
+from stemlight.protocol import (Accessory, Mode, mode_command, read_proximity,
                                     HEADER, proximity_irk, resolves_address)
 
 

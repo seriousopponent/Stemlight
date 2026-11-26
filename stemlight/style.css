@@ -1,24 +1,24 @@
-/* FreePods sits on Adwaita's dark theme; this sheet only shapes its own surfaces. */
+/* Stemlight sits on Adwaita's dark theme; this sheet only shapes its own surfaces. */
 @define-color fp_bg #18181b;
 @define-color fp_raised #232327;
 
-.freepods,
-.freepods-header {
+.stemlight,
+.stemlight-header {
   background-color: @fp_bg;
   background-image: none;
 }
 
-.freepods-header {
+.stemlight-header {
   border: none;
   box-shadow: none;
   min-height: 46px;
 }
-.freepods-header .title { font-weight: 700; }
-.freepods-header .subtitle {
+.stemlight-header .title { font-weight: 700; }
+.stemlight-header .subtitle {
   opacity: .5;
   transition: opacity 300ms ease-out;
 }
-.freepods-header.live .subtitle { opacity: .75; }
+.stemlight-header.live .subtitle { opacity: .75; }
 
 .controls { padding: 4px 0 26px; }
 .compact .controls { padding-bottom: 18px; }

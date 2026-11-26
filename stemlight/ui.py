@@ -1,4 +1,4 @@
-"""FreePods desktop controls and hardware-independent preview."""
+"""Stemlight desktop controls and hardware-independent preview."""
 
 import shutil
 import subprocess
@@ -110,7 +110,7 @@ class Panel:
     # -- construction ---------------------------------------------------------
     def _build(self):
         self.header = self._build_header()
-        self.root = styled(Gtk.Overlay(), "freepods")
+        self.root = styled(Gtk.Overlay(), "stemlight")
         page = box(True)
         self.root.add(page)
 
@@ -143,7 +143,7 @@ class Panel:
         self.root.connect("size-allocate", self._schedule_layout)
 
     def _build_header(self):
-        header = styled(Gtk.HeaderBar(), "freepods-header")
+        header = styled(Gtk.HeaderBar(), "stemlight-header")
         header.set_show_close_button(True)
         header.set_has_subtitle(True)
         self.settings_button = Gtk.MenuButton()
@@ -755,7 +755,7 @@ def _theme_is_dark():
 
 
 def load_style():
-    # FreePods is a dark app; native widgets (switches, popovers) follow suit.
+    # Stemlight is a dark app; native widgets (switches, popovers) follow suit.
     settings = Gtk.Settings.get_default()
     settings.set_property("gtk-application-prefer-dark-theme", True)
     if not _theme_is_dark():
@@ -780,6 +780,10 @@ class Application(Gtk.Application):
 
     def do_startup(self):
         Gtk.Application.do_startup(self)
+        try:
+            desktop.migrate_login_item()
+        except OSError:
+            pass
         quit_action = Gio.SimpleAction.new("quit", None)
         quit_action.connect("activate", lambda *_: self.shutdown_panel())
         self.add_action(quit_action)
@@ -806,14 +810,14 @@ class Application(Gtk.Application):
     def _build_window(self):
         if self.panel is not None:
             return
-        GLib.set_application_name("FreePods")
+        GLib.set_application_name("Stemlight")
         load_style()
         self.panel = Panel(self.initial_demo)
-        self.window = Gtk.ApplicationWindow(application=self, title="FreePods")
+        self.window = Gtk.ApplicationWindow(application=self, title="Stemlight")
         self.window.set_default_size(520, 760)
         self.window.set_size_request(360, 600)
         self.window.set_titlebar(self.panel.header)
-        self.window.set_icon_from_file(str(ICONS / "freepods.svg"))
+        self.window.set_icon_from_file(str(ICONS / "stemlight.svg"))
         self.window.add(self.panel.root)
         self.window.connect("delete-event", self._delete)
         self.window.connect("destroy", self._closed)

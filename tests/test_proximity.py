@@ -1,8 +1,8 @@
 import unittest
 from types import SimpleNamespace
 
-from airpods_panel.bluetooth import Bluetooth, ADAPTER, DEVICE
-from airpods_panel.protocol import PROXIMITY_KEY_REQUEST
+from stemlight.bluetooth import Bluetooth, ADAPTER, DEVICE
+from stemlight.protocol import PROXIMITY_KEY_REQUEST
 
 
 class IdentityTests(unittest.TestCase):

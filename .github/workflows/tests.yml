@@ -18,5 +18,5 @@ jobs:
       - name: Run tests
         # UI tests need a display; the MPRIS tests need a private session bus.
         run: |
-          xvfb-run -a dbus-run-session -- env AIRPODS_TEST_PRIVATE_BUS=1 \
+          xvfb-run -a dbus-run-session -- env STEMLIGHT_TEST_PRIVATE_BUS=1 \
             /usr/bin/python3 -m unittest discover -s tests -v

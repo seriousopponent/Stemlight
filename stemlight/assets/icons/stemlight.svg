@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+ <defs>
+  <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+   <stop offset="0" stop-color="#2a2a30"/><stop offset="1" stop-color="#141417"/>
+  </linearGradient>
+  <radialGradient id="halo" cx=".5" cy=".62" r=".5">
+   <stop offset="0" stop-color="#3fd27f" stop-opacity=".38"/><stop offset="1" stop-color="#3fd27f" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="porcelain" x1="0" y1="0" x2="1" y2="1">
+   <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfd6d2"/>
+  </linearGradient>
+  <linearGradient id="light" x1="0" y1="0" x2="0" y2="1">
+   <stop offset="0" stop-color="#8ff0b0"/><stop offset="1" stop-color="#29bd6a"/>
+  </linearGradient>
+  <clipPath id="stem"><rect x="30.5" y="27" width="9" height="28" rx="4.5"/></clipPath>
+ </defs>
+ <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#tile)"/>
+ <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#ffffff" stroke-opacity=".08"/>
+ <ellipse cx="35" cy="44" rx="20" ry="17" fill="url(#halo)"/>
+ <rect x="30.5" y="27" width="9" height="28" rx="4.5" fill="url(#porcelain)"/>
+ <g clip-path="url(#stem)">
+  <rect x="30" y="36" width="10" height="20" fill="url(#light)"/>
+  <path d="M30 36.4q2.5-1.2 5 0t5 0" fill="none" stroke="#d9ffe8" stroke-width="1.1"/>
+ </g>
+ <path d="M39.5 30C44 27 46 22 44 17c-2-5.4-8.5-7.6-14-6.4-6.6 1.4-11.4 6.8-10.6 12.6.7 5.2 5.4 8.2 11.1 8.2 3.3 0 6.4-.6 9-2.4Z" fill="url(#porcelain)"/>
+ <ellipse cx="22.2" cy="21.4" rx="5" ry="6.4" transform="rotate(-18 22.2 21.4)" fill="#dfe5e1"/>
+ <ellipse cx="21.6" cy="21.4" rx="2.4" ry="3.6" transform="rotate(-18 21.6 21.4)" fill="#3a4541"/>
+ <ellipse cx="37" cy="15.6" rx="2.6" ry="1.5" transform="rotate(12 37 15.6)" fill="#2a2f2d"/>
+</svg>

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from gi.repository import Gio, GLib
 
-from airpods_panel.speaker_guard import SpeakerGuard, is_speaker
+from stemlight.speaker_guard import SpeakerGuard, is_speaker
 
 
 class SpeakerGuardTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class SpeakerGuardTests(unittest.TestCase):
         guard = SpeakerGuard(lambda args, callback: reads.append(args) or callback('[]'), Mock())
         real = Gio.Subprocess.new
         events = "Event 'change' on sink-input #9\nEvent 'change' on sink #3\nEvent 'new' on sink #4\n"
-        with patch('airpods_panel.speaker_guard.Gio.Subprocess.new',
+        with patch('stemlight.speaker_guard.Gio.Subprocess.new',
                    side_effect=lambda argv, flags: real(['printf', events], flags)):
             guard.arm()
         self.assertEqual(len(reads), 1)
@@ -55,11 +55,11 @@ class SpeakerGuardTests(unittest.TestCase):
             guard.release()
         self.assertFalse(guard.watch or guard.debounce or guard.expiry)
 
-@unittest.skipUnless(os.environ.get('FREEPODS_TEST_PIPEWIRE') == '1', 'Requires a live WirePlumber 0.5 graph')
+@unittest.skipUnless(os.environ.get('STEMLIGHT_TEST_PIPEWIRE') == '1', 'Requires a live WirePlumber 0.5 graph')
 class PipeWireHandoffTest(unittest.TestCase):
     def test_first_pcm_reaches_only_the_waiting_sink_then_the_headphones(self):
         # All recording and playback in this test explicitly target private virtual nodes.
-        prefix = f'freepods_qa_{os.getpid()}'
+        prefix = f'stemlight_qa_{os.getpid()}'
         speaker, headphones = prefix + '_speaker', prefix + '_headphones'
 
         def pactl(*args):
@@ -97,10 +97,10 @@ class PipeWireHandoffTest(unittest.TestCase):
             guard = SpeakerGuard(Mock(), self.fail)
             stack.callback(guard.release)
             guard._attach(speaker, original)
-            waiting = until(lambda: sink_index(f'freepods.handoff.{original}'))
+            waiting = until(lambda: sink_index(f'stemlight.handoff.{original}'))
 
             recordings = {}
-            for name in (speaker, headphones, f'freepods.handoff.{original}'):
+            for name in (speaker, headphones, f'stemlight.handoff.{original}'):
                 recording = stack.enter_context(tempfile.TemporaryFile())
                 recordings[name] = recording
                 # A Pulse monitor of a smart-filtered sink follows the filter.
@@ -133,13 +133,13 @@ class PipeWireHandoffTest(unittest.TestCase):
             def has_signal(name):
                 fd = recordings[name].fileno()
                 return any(os.pread(fd, os.fstat(fd).st_size, 0))
-            until(lambda: has_signal(f'freepods.handoff.{original}'))
+            until(lambda: has_signal(f'stemlight.handoff.{original}'))
             subprocess.run(['pactl', 'move-sink-input', str(stream_id), headphones], check=True)
             until(lambda: routed(final))
             until(lambda: has_signal(headphones))
             # Drop the guard with the stream still playing, as in a real handoff.
             guard.release()
-            until(lambda: sink_index(f'freepods.handoff.{original}') is None)
+            until(lambda: sink_index(f'stemlight.handoff.{original}') is None)
             self.assertTrue(routed(final))
             self.assertGreater(os.fstat(recordings[speaker].fileno()).st_size, 0)
             self.assertFalse(has_signal(speaker))

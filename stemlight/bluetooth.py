@@ -27,7 +27,7 @@ TRANSPORT = f"{BLUEZ}.MediaTransport1"
 AUDIO_SINK = "0000110b-0000-1000-8000-00805f9b34fb"
 MANAGER = "org.freedesktop.DBus.ObjectManager"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-log = logging.getLogger("freepods.bluetooth")
+log = logging.getLogger("stemlight.bluetooth")
 
 
 def describe(packet):

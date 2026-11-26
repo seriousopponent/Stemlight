@@ -8,14 +8,14 @@ from unittest.mock import Mock, patch
 
 from gi.repository import Gio, GLib
 
-from airpods_panel.protocol import HEADER
-from airpods_panel.routing import (IDLE_POLL_MS, AutomaticRouting, PlaybackEdges, OWN, RELEASE, PLAYER, PATH,
+from stemlight.protocol import HEADER
+from stemlight.routing import (IDLE_POLL_MS, AutomaticRouting, PlaybackEdges, OWN, RELEASE, PLAYER, PATH,
                                    decode_fields, matching_sink, matching_streams, relay)
 
 LOCAL = 'AA:BB:CC:DD:EE:01'
 REMOTE = '12:34:56:78:9A:BC'
 DEVICE = '/org/bluez/hci0/dev_12_34_56_78_9A_BC'
-PLAYER_NAME = 'org.mpris.MediaPlayer2.airpods_panel_test'
+PLAYER_NAME = 'org.mpris.MediaPlayer2.stemlight_test'
 
 
 class Backend:
@@ -103,14 +103,14 @@ class ProtocolTests(unittest.TestCase):
             {'index': 5, 'corked': False, 'properties': {'application.process.id': 'dead'}},
             {'index': 6, 'corked': False, 'properties': {'application.process.id': '777'}}]
         parents = {124: 123, 125: 124, 999: 1, 777: 778, 778: 777}
-        with patch('airpods_panel.routing._process_parent', side_effect=parents.get):
+        with patch('stemlight.routing._process_parent', side_effect=parents.get):
             self.assertEqual([s['index'] for s in matching_streams(streams, 123)], [1, 2])
 
 
 class RoutingTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
-        self.config = patch('airpods_panel.routing.GLib.get_user_config_dir', return_value=self.directory.name)
+        self.config = patch('stemlight.routing.GLib.get_user_config_dir', return_value=self.directory.name)
         self.config.start()
         self.backend = Backend()
         self.messages = []
@@ -323,7 +323,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_old_media_source_and_idle_connected_peers_get_no_banner(self):
         self.local_audio()
-        with patch('airpods_panel.routing.time.monotonic', return_value=time.monotonic() - 60):
+        with patch('stemlight.routing.time.monotonic', return_value=time.monotonic() - 60):
             self.engine.packet(audio_source(REMOTE, 2))
             self.engine.packet(audio_source(REMOTE, 0))
         self.request()
@@ -347,7 +347,7 @@ class RoutingTests(unittest.TestCase):
         self.streams[0]['sink'] = 8
         self.request()
         self.engine._claim()
-        with patch('airpods_panel.routing.GLib.timeout_add') as retry:
+        with patch('stemlight.routing.GLib.timeout_add') as retry:
             self.engine.packet(OWN)
             self.assertEqual(self.backend.sent, [OWN])
             self.streams[0]['sink'] = 7
@@ -449,7 +449,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.backend.connections, [(DEVICE, 'control')])
         self.streams.clear()
         self.backend.ready = True
-        with patch('airpods_panel.routing.GLib.timeout_add'):
+        with patch('stemlight.routing.GLib.timeout_add'):
             self.engine.link_changed('ready')
         self.assertFalse(self.backend.sent)
         self.assertIsNone(self.engine.request)
@@ -459,7 +459,7 @@ class RoutingTests(unittest.TestCase):
         self.engine._claim()
         self.assertEqual(self.backend.connections, [])
         self.engine._pactl = lambda args, callback: callback('[]')
-        with patch('airpods_panel.routing.GLib.timeout_add') as timer:
+        with patch('stemlight.routing.GLib.timeout_add') as timer:
             self.engine.packet(OWN)
         self.assertEqual(self.backend.connections, [(DEVICE, 'audio')])
         timer.assert_called_once()
@@ -529,7 +529,7 @@ class RoutingTests(unittest.TestCase):
                     'properties': {'application.process.id': '123'}}
                    for index, sink in ((1, 40), (2, 50))]
         self.engine._pactl = lambda args, callback: callback(json.dumps(streams))
-        with patch('airpods_panel.routing.GLib.timeout_add') as retry:
+        with patch('stemlight.routing.GLib.timeout_add') as retry:
             self.engine._verify_handoff(lambda: True, PLAYER_NAME, 123, 40, time.monotonic(), guard.session, None)
             guard.release.assert_not_called()
             streams[1]['sink'] = 40
@@ -586,19 +586,19 @@ class RoutingTests(unittest.TestCase):
         self.engine.set_enabled(False)
         self.assertIsNone(self.engine.request)
         self.assertFalse(self.engine._eligible(PLAYER_NAME, generation))
-        saved = json.loads((Path(self.directory.name) / 'freepods/preferences.json').read_text())
+        saved = json.loads((Path(self.directory.name) / 'stemlight/preferences.json').read_text())
         self.assertFalse(saved['automatic_switching'])
 
     def test_preferences_from_the_former_name_are_moved_once(self):
         root = Path(self.directory.name)
-        (root / 'freepods/preferences.json').unlink(missing_ok=True)
-        legacy = root / 'airpods-panel/preferences.json'
+        (root / 'stemlight/preferences.json').unlink(missing_ok=True)
+        legacy = root / 'freepods/preferences.json'
         legacy.parent.mkdir(exist_ok=True)
         legacy.write_text(json.dumps({'automatic_switching': True}))
         engine = AutomaticRouting(Backend(), lambda _: None)
         self.assertTrue(engine.enabled)
         self.assertFalse(legacy.parent.exists())
-        self.assertTrue((root / 'freepods/preferences.json').exists())
+        self.assertTrue((root / 'stemlight/preferences.json').exists())
         engine.close()
 
     def test_enabling_routing_during_an_existing_phone_call_does_not_forget_it(self):
@@ -630,7 +630,7 @@ class RoutingTests(unittest.TestCase):
 class SessionBusTests(unittest.TestCase):
     def test_real_mpris_fast_signals_and_process_identity_trigger_one_claim(self):
         # Run under dbus-run-session to isolate this MPRIS fixture from desktop players.
-        if os.environ.get('AIRPODS_TEST_PRIVATE_BUS') != '1':
+        if os.environ.get('STEMLIGHT_TEST_PRIVATE_BUS') != '1':
             self.skipTest('Requires the isolated D-Bus test session')
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         state = ['Playing']
@@ -646,7 +646,7 @@ class SessionBusTests(unittest.TestCase):
                     GLib.MainContext.default().iteration(False)
                 time.sleep(.002)
         backend = Backend()
-        with tempfile.TemporaryDirectory() as directory, patch('airpods_panel.routing.GLib.get_user_config_dir', return_value=directory):
+        with tempfile.TemporaryDirectory() as directory, patch('stemlight.routing.GLib.get_user_config_dir', return_value=directory):
             engine = AutomaticRouting(backend, lambda _: None)
             engine.enabled = True
             engine._pactl = lambda args, callback: callback(json.dumps([
@@ -673,7 +673,7 @@ class SessionBusTests(unittest.TestCase):
                 bus.unregister_object(registration)
 
     def test_a_new_player_is_discovered_from_its_bus_name_without_waiting_for_a_poll(self):
-        if os.environ.get('AIRPODS_TEST_PRIVATE_BUS') != '1':
+        if os.environ.get('STEMLIGHT_TEST_PRIVATE_BUS') != '1':
             self.skipTest('Requires the isolated D-Bus test session')
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         def pump(seconds):
@@ -682,7 +682,7 @@ class SessionBusTests(unittest.TestCase):
                 while GLib.MainContext.default().pending():
                     GLib.MainContext.default().iteration(False)
                 time.sleep(.002)
-        with tempfile.TemporaryDirectory() as directory, patch('airpods_panel.routing.GLib.get_user_config_dir', return_value=directory):
+        with tempfile.TemporaryDirectory() as directory, patch('stemlight.routing.GLib.get_user_config_dir', return_value=directory):
             engine = AutomaticRouting(Backend(), lambda _: None)
             engine.enabled = True
             name = 0

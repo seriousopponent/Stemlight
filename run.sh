@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 cd -- "$(dirname -- "$0")"
-exec /usr/bin/python3 -m airpods_panel "$@"
+exec /usr/bin/python3 -m stemlight "$@"

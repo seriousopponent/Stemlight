@@ -5,8 +5,8 @@ from unittest.mock import Mock
 
 from gi.repository import Gio, GLib
 
-from airpods_panel.battery import ROOT, BatteryProvider, LowBatteryWatch, headline_level
-from airpods_panel.protocol import Part, Telemetry
+from stemlight.battery import ROOT, BatteryProvider, LowBatteryWatch, headline_level
+from stemlight.protocol import Part, Telemetry
 
 ADAPTER = '/org/bluez/hci0'
 DEVICE = ADAPTER + '/dev_AA_BB_CC_DD_EE_FF'
@@ -47,7 +47,7 @@ class LowBatteryTests(unittest.TestCase):
 
 class ProviderBusTests(unittest.TestCase):
     def setUp(self):
-        if os.environ.get('AIRPODS_TEST_PRIVATE_BUS') != '1':
+        if os.environ.get('STEMLIGHT_TEST_PRIVATE_BUS') != '1':
             self.skipTest('Requires the isolated D-Bus test session')
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         pump()  # Drop signals still queued from an earlier test.
@@ -85,7 +85,7 @@ class ProviderBusTests(unittest.TestCase):
         self.assertEqual(self.calls, [(ADAPTER, 'RegisterBatteryProvider')])
         child = ROOT + '/dev_AA_BB_CC_DD_EE_FF'
         self.assertEqual(self.managed(), {child: {'org.bluez.BatteryProvider1': {
-            'Device': DEVICE, 'Percentage': 64, 'Source': 'FreePods'}}})
+            'Device': DEVICE, 'Percentage': 64, 'Source': 'Stemlight'}}})
         self.provider.set(ADAPTER, DEVICE, 51)
         percentage = self.call(child, 'org.freedesktop.DBus.Properties', 'Get',
                                GLib.Variant('(ss)', ('org.bluez.BatteryProvider1', 'Percentage')))

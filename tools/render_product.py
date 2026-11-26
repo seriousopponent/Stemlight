@@ -10,7 +10,7 @@ from mathutils import Matrix
 parser = argparse.ArgumentParser()
 parser.add_argument('model', type=Path)
 parser.add_argument('group', choices=('case', 'left', 'right', 'seated-left', 'seated-right', 'focus-left', 'focus-right'))
-parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1] / 'airpods_panel/assets/product')
+parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1] / 'stemlight/assets/product')
 parser.add_argument('--frames', type=int, nargs='+')
 parser.add_argument('--samples', type=int, default=32)
 parser.add_argument('--smooth-case', action=argparse.BooleanOptionalAction, default=True)

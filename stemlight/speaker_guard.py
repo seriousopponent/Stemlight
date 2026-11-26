@@ -7,7 +7,7 @@ import time
 from gi.repository import Gio, GLib
 
 
-log = logging.getLogger('freepods.speaker')
+log = logging.getLogger('stemlight.speaker')
 
 
 def is_speaker(sink):
@@ -104,7 +104,7 @@ class SpeakerGuard:
             try:
                 sinks = json.loads(output)
                 speakers = {s['name']: s['index'] for s in sinks if is_speaker(s)}
-                parked_names = {f'freepods.handoff.{index}' for index in speakers.values()}
+                parked_names = {f'stemlight.handoff.{index}' for index in speakers.values()}
                 playing = any(s.get('name') in parked_names and s.get('state') == 'RUNNING' for s in sinks)
             except (ValueError, TypeError, KeyError):
                 return
@@ -123,9 +123,9 @@ class SpeakerGuard:
     def _attach(self, name, index):
         # A smart filter is selected by WirePlumber before the first graph
         # link. Its input has no playback port leading to the real speaker.
-        group = f'freepods.handoff.{index}'
+        group = f'stemlight.handoff.{index}'
         props = {'factory.name': 'support.null-audio-sink', 'media.class': 'Audio/Sink',
-                 'node.name': group, 'node.description': 'FreePods · Waiting for AirPods',
+                 'node.name': group, 'node.description': 'Stemlight · Waiting for AirPods',
                  'node.link-group': group, 'filter.smart': True,
                  'filter.smart.target': json.dumps({'node.name': name}),
                  'priority.session': 1, 'node.virtual': True, 'object.linger': False,

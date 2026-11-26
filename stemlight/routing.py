@@ -8,7 +8,7 @@ from gi.repository import Gio, GLib
 from .protocol import HEADER
 from .speaker_guard import SpeakerGuard
 
-log = logging.getLogger('freepods.routing')
+log = logging.getLogger('stemlight.routing')
 PLAYER = 'org.mpris.MediaPlayer2.Player'
 PATH = '/org/mpris/MediaPlayer2'
 # Player discovery follows NameOwnerChanged and status follows PropertiesChanged.
@@ -220,8 +220,10 @@ class AutomaticRouting:
         self.processes = set()
         self.speaker_guard = SpeakerGuard(self._pactl, report)
         config = Path(GLib.get_user_config_dir())
-        self.settings = config / 'freepods' / 'preferences.json'
-        migrate_preferences(config / 'airpods-panel' / 'preferences.json', self.settings)
+        self.settings = config / 'stemlight' / 'preferences.json'
+        # Earlier releases were called FreePods, and before that AirPods Panel.
+        for former in ('freepods', 'airpods-panel'):
+            migrate_preferences(config / former / 'preferences.json', self.settings)
         try:
             preferences = json.loads(self.settings.read_text())
             self.enabled = isinstance(preferences, dict) and preferences.get('automatic_switching') is True

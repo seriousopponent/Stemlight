@@ -9,11 +9,11 @@ import logging
 
 from gi.repository import Gio, GLib
 
-log = logging.getLogger("freepods.battery")
+log = logging.getLogger("stemlight.battery")
 
 BLUEZ = "org.bluez"
 MANAGER = "org.bluez.BatteryProviderManager1"
-ROOT = "/io/github/seriousopponent/freepods/battery"
+ROOT = "/io/github/seriousopponent/stemlight/battery"
 XML = """<node>
   <interface name="org.freedesktop.DBus.ObjectManager">
     <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
@@ -53,7 +53,7 @@ class BatteryProvider:
     def _properties(self, device):
         return {"Device": GLib.Variant("o", device),
                 "Percentage": GLib.Variant("y", self.levels[device]),
-                "Source": GLib.Variant("s", "FreePods")}
+                "Source": GLib.Variant("s", "Stemlight")}
 
     def _method(self, connection, sender, path, interface, method, parameters, invocation):
         managed = {self.child(device): {PROVIDER.name: self._properties(device)} for device in self.levels}

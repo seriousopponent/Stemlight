@@ -1,4 +1,4 @@
-"""Custom-drawn controls for FreePods' dark interface.
+"""Custom-drawn controls for Stemlight' dark interface.
 
 Every animation runs on the widget's frame clock only while something is
 moving, snaps when the desktop asks for reduced motion, and stops when the

@@ -13,7 +13,7 @@ gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('GdkPixbuf', '2.0')
 from gi.repository import Gtk
-from airpods_panel.ui import Panel, load_style
+from stemlight.ui import Panel, load_style
 
 
 def pump(seconds=.12):
