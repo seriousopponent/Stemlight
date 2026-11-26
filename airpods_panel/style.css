@@ -1,105 +1,43 @@
-@define-color paper #f6f2eb;
-@define-color ink #312524;
-@define-color secondary #71635e;
-@define-color rule #d9cdc2;
-@define-color wine #69273b;
-@define-color blush #ecdbd8;
-@define-color warm #fff7ef;
+/* FreePods sits on Adwaita's dark theme; this sheet only shapes its own surfaces. */
+@define-color fp_bg #18181b;
+@define-color fp_raised #232327;
 
-.freepods, .panel-header {
-  background: @paper; color: @ink; font-family: "Inter", "Noto Sans", sans-serif;
-  font-size: 13px;
+.freepods,
+.freepods-header {
+  background-color: @fp_bg;
+  background-image: none;
 }
-.panel-header {
-  border: none; border-bottom: 1px solid @rule; border-radius: 0; box-shadow: none;
-  padding: 6px 18px; min-height: 32px;
+
+.freepods-header {
+  border: none;
+  box-shadow: none;
+  min-height: 46px;
 }
-.brand-title { font-size: 17px; font-weight: 700; letter-spacing: -.75px; }
-.workspace { padding: 22px 26px; }
-.compact .workspace { padding: 15px; }
-.sleeve {
-  background-color: #4e2033; background-image: url("assets/sleeve.jpg");
-  background-position: center; background-repeat: no-repeat; background-size: cover;
-  border-radius: 5px;
+.freepods-header .title { font-weight: 700; }
+.freepods-header .subtitle {
+  opacity: .5;
+  transition: opacity 300ms ease-out;
 }
-.product-title {
-  color: #fff3e6; font-family: "Instrument Serif", "Liberation Serif", serif;
-  font-size: 52px; font-style: italic; font-weight: 400; letter-spacing: -2.4px;
-  padding: 17px 25px 0;
+.freepods-header.live .subtitle { opacity: .75; }
+
+.controls { padding: 4px 0 26px; }
+.compact .controls { padding-bottom: 18px; }
+
+.toast {
+  margin-top: 10px;
+  padding: 5px 5px 5px 18px;
+  border-radius: 999px;
+  background-color: alpha(@fp_raised, .97);
+  border: 1px solid alpha(white, .07);
+  box-shadow: 0 8px 22px alpha(black, .45);
 }
-.compact .product-title {font-size: 42px; padding: 16px 18px 0;}
-.caption { padding: 12px 18px; background: rgba(50,17,34,.70); border-radius: 0 0 5px 5px; }
-.status-text, .pose-text {color: #fff1eb; font-size: 11px;}
-.status-text {font-weight: 600;}
-.status-dot {min-width: 6px; min-height: 6px; border-radius: 50%; background: #c0afb4;}
-.status-live .status-dot {background: #cce0b8;}
-.status-demo .status-dot {background: #ffbea5;}
-.section-title {
-  font-family: "Instrument Serif", "Liberation Serif", serif; font-size: 31px;
-  font-weight: 400; letter-spacing: -1px; color: @ink;
-}
-.setting-title {color: @ink; font-size: 14px; font-weight: 600; letter-spacing: -.25px;}
-.muted, .mode-value {color: @secondary; font-size: 12px;}
-.freepods button, .panel-header button {
-  min-height: 23px; padding: 4px 11px; border: 1px solid @rule; border-radius: 5px;
-  box-shadow: none; background: transparent; color: @ink; text-shadow: none;
-  font-weight: 500; font-size: 12px;
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-.freepods button:hover, .panel-header button:hover { background-color: #eadfd5; border-color: #ae928d; }
-.freepods button:active, .panel-header button:active { background-color: #ddc9c5; }
-.freepods button:focus, .panel-header button:focus { outline: 2px solid #985364; outline-offset: -3px; }
-.freepods button:disabled { color: #887e78; }
-.panel-header button.titlebutton { padding: 3px; min-width: 21px; border: none; }
-.view-switch {background: #ebe4db; padding: 2px; border-radius: 15px;}
-.view-switch button {min-height: 20px; padding: 2px 12px; color: #756761; font-size: 11px; border-radius: 13px; border-color: transparent;}
-.view-switch button.selected-view {background: @ink; color: @warm;}
-.view-switch button.selected-view:focus {outline-color: #f0b89e;}
-.motion-bar {padding-top: 9px;}
-.motion-bar button {min-height: 20px; padding: 3px 11px; font-size: 11px; border-radius: 14px;}
-.battery-section {padding: 12px 0 17px; border-top: 1px solid @rule;}
-.battery-row {padding-top: 0;}
-.part-name {color: @secondary; font-size: 12px;}
-.part-level {font-size: 24px; color: @ink; font-weight: 500; letter-spacing: -.8px;}
-.battery-row progressbar { -GtkProgressBar-min-horizontal-bar-width: 12; }
-.battery-row progressbar trough, .battery-row progressbar progress {
-  min-width: 0; min-height: 3px; border: none; border-radius: 3px; box-shadow: none;
-}
-.battery-row progressbar trough { background: #e2d8ce; }
-.battery-row progressbar progress { background: #995367; }
-.battery-row progressbar.low progress { background: #b06422; }
-.mode-section {padding-bottom: 12px;}
-.battery-section .section-title {font-size: 25px;}
-.mode-options {margin: 11px 0 4px;}
-.mode-options button {
-  background: transparent; border: 1px solid transparent; border-bottom-color: @rule;
-  border-radius: 0; padding: 8px 10px; min-height: 38px;
-}
-.mode-options button:hover { background: #efe6df; border-color: transparent; border-radius: 5px; }
-.mode-options button:checked { background: @blush; border-color: #d7bdbd; border-radius: 6px; }
-.mode-options button:disabled {opacity: .65;}
-.option-name {font-size: 13px; font-weight: 600;}
-.option-help {font-size: 11px; font-weight: 400; color: @secondary;}
-.mode-options button:checked .option-name {color: #62263a;}
-.selection-dot {min-width: 11px; min-height: 11px; border: 1px solid #b9a9a4; border-radius: 50%;}
-button:checked .selection-dot {background: @wine; border-color: @wine; box-shadow: inset 0 0 0 2px @blush;}
-button.mode-pending:checked .selection-dot {background: #b66a2e;}
-.listening-bar {padding: 8px 10px 3px;}
-.listening-bar trough {min-height: 3px; border: none; border-radius: 4px; background: #d6c5bd;}
-.listening-bar slider {
-  min-width: 14px; min-height: 14px; margin: -6px; border-radius: 50%;
-  border: 2px solid @paper; background: @wine; box-shadow: 0 0 0 1px #9b7079;
-}
-.listening-bar mark indicator {min-height: 4px; color: #a69590;}
-.listening-bar:focus slider {outline: 2px solid @wine; outline-offset: 3px;}
-.listening-bar.mode-pending slider {background: #aa612a;}
-.listening-bar:disabled {opacity: .45;}
-.mode-value.pending {color: #8d4c21;}
-.setting-section {padding: 13px 0; border-top: 1px solid @rule;}
-.freepods switch {background: #d8cfc5; border: 1px solid #c4b6ad; min-width: 36px; min-height: 19px; padding: 2px; border-radius: 13px; color: transparent; font-size: 0;}
-.freepods switch slider {min-height: 16px; min-width: 16px; border: none; border-radius: 50%; background: @warm; box-shadow: 0 1px 2px rgba(50,22,24,.16);}
-.freepods switch:checked {background: @wine; border-color: @wine;}
-.freepods switch:focus {outline: 2px solid @wine; outline-offset: 2px;}
-.freepods switch:disabled {opacity: .55;}
-.freepods scrollbar {background: @paper;}
-.freepods scrollbar slider {background: #bcafa6; border-radius: 4px; min-width: 4px;}
+.toast .toast-title { font-weight: 600; font-size: 0.9em; }
+.toast button.pill { border-radius: 999px; padding: 2px 14px; min-height: 24px; font-size: 0.9em; font-weight: 600; }
+.toast button.circular { min-width: 26px; min-height: 26px; padding: 0; }
+
+popover.settings { padding: 0; }
+.settings-content { padding: 12px 14px 12px; min-width: 300px; }
+.setting-row { padding: 7px 2px; }
+.setting-title { font-weight: 600; }
+.setting-hint { font-size: 0.86em; }
+.settings-separator { margin: 0 -14px; }

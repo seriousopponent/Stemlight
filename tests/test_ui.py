@@ -66,21 +66,22 @@ class PreviewTests(unittest.TestCase):
     def test_left_right_and_lid_have_independent_targets(self):
         panel = self.panel
         scene = panel.scene
-        self.assertTrue(panel.motion_bar.get_visible())
-        panel.right_button.clicked()  # right returns to the case
+        panel.right_ring.on_activate()  # right returns to the case
         self.assertEqual((scene.left.target, scene.right.target, scene.lid.target), (0, 0, 1))
-        panel.left_button.clicked()
+        panel.left_ring.on_activate()
         self.assertEqual((scene.left.target, scene.right.target, scene.lid.target), (1, 0, 1))
         self._pump(0.18)
         self.assertTrue(0 < scene.left.sample(scene._time()) < 1)
         self.assertEqual(scene.right.target, 0)
-        panel.lid_button.clicked()
+        panel.case_ring.on_activate()
         self.assertEqual((scene.left.target, scene.right.target, scene.lid.target), (1, 0, 0))
         self._pump(0.95)
         self.assertIsNone(scene.tick)
         self.assertEqual(scene.lid.sample(scene._time()), 0)
-        panel.right_button.clicked()
+        panel.right_ring.on_activate()
         self.assertEqual((scene.left.target, scene.right.target, scene.lid.target), (1, 1, 1))
+        panel.set_demo(False)
+        self.assertIsNone(panel.left_ring.on_activate)
 
     def test_verified_live_case_closes_smoothly_without_moving_removed_earbuds(self):
         panel = self.panel
@@ -90,10 +91,11 @@ class PreviewTests(unittest.TestCase):
         panel.scene.pose(True, False, False, animate=False)
         panel._advertisement('/paired', Proximity(False, False, Telemetry()))
         self.assertEqual((panel.scene.lid.target, panel.scene.left.target, panel.scene.right.target), (0, 1, 1))
-        self._pump(.18)
-        self.assertTrue(0 < panel.scene.lid.sample(panel.scene._time()) < 1)
-        self.assertTrue(0 < panel.scene.keys[0][1] < 40)
-        self._pump(.4)
+        lid = panel.scene.lid
+        # The close is animated (not snapped), whatever the test machine's frame rate.
+        self.assertGreater(lid.duration, .3)
+        self.assertTrue(0 < lid.sample(lid.starts + lid.duration / 2) < 1)
+        self._pump(.8)
         self.assertEqual(panel.scene.keys[0], ('case', 0))
 
     def test_closing_broadcast_after_control_disconnect_is_not_dropped(self):
@@ -154,7 +156,7 @@ class PreviewTests(unittest.TestCase):
         panel._render()
         self.assertFalse(panel.audio_button.get_visible())
 
-    def test_slider_commits_only_the_final_drag_position(self):
+    def test_selector_commits_only_the_final_drag_position(self):
         bar = self.panel.mode_bar
         bar._press(bar, SimpleNamespace(button=1))
         bar.set_value(2)
@@ -168,50 +170,56 @@ class PreviewTests(unittest.TestCase):
         self._pump(0.18)
         self.assertEqual(self.panel.demo_telemetry.mode, Mode.ADAPTIVE)
 
-    def test_arrangement_changes_without_resetting_product_or_mode(self):
+    def test_resizing_keeps_the_product_and_mode_and_clamps_the_controls(self):
         panel = self.panel
         panel.scene.pose(False, False, True, animate=False)
-        panel.mode_buttons[Mode.ADAPTIVE].clicked()
-        for width, orientation in ((980, Gtk.Orientation.HORIZONTAL),
-                                   (420, Gtk.Orientation.VERTICAL),
-                                   (980, Gtk.Orientation.HORIZONTAL)):
-            self.window.set_size_request(width, 680)
+        panel.mode_bar.select(Mode.ADAPTIVE)
+        for width in (980, 380, 980):
+            self.window.set_size_request(width, 760)
             self._pump(.12)
-            self.assertEqual(self.window.get_allocated_width(), width)
-            horizontal = panel.scroll.get_hadjustment()
-            self.assertEqual(horizontal.get_upper(), horizontal.get_page_size())
-            self.assertEqual(panel.columns.get_orientation(), orientation)
+            expected = max(300, min(520, panel.layout_width - 32))
+            self.assertEqual(panel.controls.get_size_request().width, expected)
+            self.assertLessEqual(expected, panel.layout_width - 32)
             self.assertEqual(panel.scene.lid.target, 0)
             self.assertEqual((panel.scene.left.target, panel.scene.right.target), (1, 0))
             self.assertEqual(panel.demo_telemetry.mode, Mode.ADAPTIVE)
 
-    def test_preview_tiles_follow_keyboard_selection(self):
-        panel = self.panel
-        handled = panel._mode_key(panel.mode_buttons[Mode.CANCEL], SimpleNamespace(keyval=Gdk.KEY_Home), Mode.CANCEL)
-        self.assertTrue(handled)
-        self.assertEqual(panel.demo_telemetry.mode, Mode.OFF)
-        panel._mode_key(panel.mode_buttons[Mode.OFF], SimpleNamespace(keyval=Gdk.KEY_Right), Mode.OFF)
-        self.assertEqual(panel.demo_telemetry.mode, Mode.TRANSPARENT)
+    def test_keyboard_moves_the_selection_and_sends_once_it_settles(self):
+        bar = self.panel.mode_bar
+        self.assertTrue(bar._key(bar, SimpleNamespace(keyval=Gdk.KEY_Home)))
+        self._pump(.2)
+        self.assertEqual(self.panel.demo_telemetry.mode, Mode.OFF)
+        bar._key(bar, SimpleNamespace(keyval=Gdk.KEY_Right))
+        self._pump(.2)
+        self.assertEqual(self.panel.demo_telemetry.mode, Mode.TRANSPARENT)
+        self.assertFalse(bar._key(bar, SimpleNamespace(keyval=Gdk.KEY_a)))
 
-    def test_battery_value_updates_immediately_and_clears_when_unknown(self):
-        row = self.panel.battery_rows[0]
+    def test_battery_ring_counts_to_the_level_and_clears_when_unknown(self):
+        ring = self.panel.left_ring
         part = self.panel.demo_telemetry.left
-        row.show(replace(part, level=52), approximate=True)
-        self.assertEqual(row.readout.get_visible_child().get_text(), '≈52%')
-        row.show(replace(part, level=None))
-        self.assertEqual(row.readout.get_visible_child().get_text(), '—')
+        ring.update(replace(part, level=52, charging=False), approximate=True)
+        self.assertEqual(ring.text, '≈52%')
+        self.assertEqual(ring.level.target, 52)
+        self._pump(1.3)
+        self.assertEqual(round(ring.level.value), 52)
+        self.assertIsNone(ring.tick)
+        self.assertEqual(ring.color_to, ring.color_for(52, False))
+        ring.update(replace(part, level=9, charging=False))
+        self.assertEqual(ring.color_to, ring.color_for(9, False))
+        self.assertNotEqual(ring.color_for(9, False), ring.color_for(52, False))
+        ring.update(replace(part, level=None))
+        self.assertEqual(ring.text, '—')
+        self.assertIn('unknown', ring.get_tooltip_text())
 
-    def test_mode_change_does_not_move_or_crop_the_product(self):
+    def test_mode_change_tints_the_stage_without_moving_the_product(self):
         scene = self.panel.scene
         self._pump(.1)
-        x, y = scene.translate_coordinates(self.window, 0, 0)
-        allocation = scene.get_allocation()
-        def pixels():
-            return self.window.get_pixbuf().new_subpixbuf(x, y, allocation.width, allocation.height).get_pixels()
-        before = pixels()
-        self.panel.mode_bar.set_value(1)
+        before = (list(scene.keys), list(scene.geometry_keys))
+        tint = self.panel.glow.color_to
+        self.panel.mode_bar.select(Mode.TRANSPARENT)
         self._pump(.2)
-        self.assertEqual(before, pixels())
+        self.assertEqual(before, (list(scene.keys), list(scene.geometry_keys)))
+        self.assertNotEqual(self.panel.glow.color_to, tint)
 
     def test_preview_saves_switch_preference_without_starting_real_routing(self):
         self.panel.routing_switch.set_active(True)
@@ -225,7 +233,7 @@ class PreviewTests(unittest.TestCase):
         self.panel.multipoint_ready = False
         self.panel.routing_switch.set_active(True)
         self.assertTrue(self.panel.routing_setup.get_visible())
-        self.assertTrue(self.panel.routing_setup.get_child().get_children()[0].get_visible())
+        self.assertTrue(self.panel.routing_setup.get_child().get_visible())
         self.assertFalse(self.panel.routing.active)
 
     def _live_mode_panel(self):
@@ -269,6 +277,9 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(refresh.call_count, 2)
         self.assertTrue(panel.mode_failed)
         self.assertTrue(panel.mode_retry.get_visible())
+        self.assertTrue(panel.toast.get_reveal_child())
+        self.assertEqual(panel.toast_label.get_text(), 'Transparency not confirmed')
+        self.assertLess(panel.mode_bar.shake.value, 1)
         self.assertTrue(panel.mode_bar.get_sensitive())
         self.assertEqual(panel.pending_mode, Mode.TRANSPARENT)
         self.assertEqual(panel.telemetry.mode, Mode.CANCEL)
@@ -286,44 +297,70 @@ class PreviewTests(unittest.TestCase):
         panel._control('mode', Mode.CANCEL)
         self.assertIsNone(panel.pending_mode)
 
-    def test_icon_selection_glides_and_a_new_selection_continues_from_the_visible_position(self):
+    def test_selection_glides_and_a_new_selection_continues_from_the_visible_position(self):
         bar = self.panel.mode_bar
         with patch.object(bar, 'on_mode', wraps=bar.on_mode) as send:
-            self.panel.mode_buttons[Mode.OFF].clicked()
+            bar.select(Mode.OFF)
             self.assertEqual(bar.target_value, 0)
             self.assertEqual(bar.get_value(), 3)
             self._pump(.12)
             middle = bar.get_value()
             self.assertTrue(0 < middle < 3)
-            self.panel.mode_buttons[Mode.TRANSPARENT].clicked()
+            bar.select(Mode.TRANSPARENT)
             self.assertEqual(bar.get_value(), middle)
             self.assertEqual(bar.target_value, 1)
-            self._pump(.5)
+            self._pump(.6)
             self.assertEqual(bar.get_value(), 1)
-            self.assertIsNone(bar.glide_tick)
+            self.assertIsNone(bar.tick)
             self.assertEqual([c.args[0] for c in send.call_args_list], [Mode.OFF, Mode.TRANSPARENT])
 
     def test_drag_tracks_fractional_positions_and_sends_only_the_released_stop(self):
         bar = self.panel.mode_bar
+        width = bar.get_allocated_width()
+        segment = (width - 8) / 4
         with patch.object(bar, 'on_mode', wraps=bar.on_mode) as send:
-            bar._press(bar, SimpleNamespace(button=1))
-            bar.set_value(1.35)
-            self.assertAlmostEqual(bar.get_value(), 1.35)
+            bar._press(bar, SimpleNamespace(button=1, x=4 + segment * 3.5))
+            bar._motion(bar, SimpleNamespace(x=4 + segment * 1.85))
+            self.assertAlmostEqual(bar.get_value(), 1.35, places=2)
             self._pump(.15)
             send.assert_not_called()
             bar._release(bar, None)
-            self._pump(.35)
+            self._pump(.6)
             send.assert_called_once_with(Mode.TRANSPARENT)
             self.assertEqual(bar.get_value(), 1)
 
     def test_rapid_keyboard_steps_send_only_the_final_mode(self):
         bar = self.panel.mode_bar
         with patch.object(bar, 'on_mode', wraps=bar.on_mode) as send:
-            bar.emit('change-value', Gtk.ScrollType.STEP_BACKWARD, 2)
-            bar.emit('change-value', Gtk.ScrollType.STEP_BACKWARD, 1)
-            self._pump(.5)
+            bar._key(bar, SimpleNamespace(keyval=Gdk.KEY_Left))
+            bar._key(bar, SimpleNamespace(keyval=Gdk.KEY_Left))
+            self._pump(.6)
             send.assert_called_once_with(Mode.TRANSPARENT)
             self.assertEqual(bar.get_value(), 1)
+
+    def test_animations_stop_once_everything_settles(self):
+        self.panel.mode_bar.select(Mode.OFF)
+        self._pump(1.4)
+        for widget in (self.panel.mode_bar, self.panel.glow, *self.panel.battery_rows):
+            self.assertIsNone(widget.tick, widget)
+
+    def test_messages_appear_only_when_they_need_attention(self):
+        panel = self.panel
+        self.assertFalse(panel.toast.get_reveal_child())
+        panel.demo = False
+        panel.available, panel.powered = True, False
+        panel._render()
+        self.assertTrue(panel.toast.get_reveal_child())
+        self.assertEqual(panel.toast_label.get_text(), 'Bluetooth is off')
+        panel._dismiss_toast(None)
+        panel._render()
+        self.assertFalse(panel.toast.get_reveal_child())
+        panel.powered = True
+        panel.selected = Device('/paired', 'AirPods', 'AA:BB:CC:DD:EE:FF', '/adapter', True, True)
+        panel.control = 'ready'
+        panel._render()
+        self.assertFalse(panel.toast.get_reveal_child())
+        self.assertEqual(panel.header.get_subtitle(), 'Connected')
 
     def test_case_moves_aside_and_the_seated_pod_stays_with_it(self):
         scene = self.panel.scene
@@ -344,7 +381,7 @@ class PreviewTests(unittest.TestCase):
         self.assertIn('Starts at login', self.panel.background_hint.get_text())
         self.panel.background_switch.set_active(False)
         self.assertFalse(item.exists())
-        self.assertEqual(self.panel.background_hint.get_text(), 'Closing the window quits FreePods')
+        self.assertFalse(self.panel.background_hint.get_visible())
 
     def test_low_earbud_battery_sends_one_desktop_notification(self):
         application = Mock()

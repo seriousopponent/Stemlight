@@ -38,7 +38,7 @@ def capture(out, name, width, height, pose):
     body.pack_start(panel.root, True, True, 0)
     window.add(body)
     window.show_all()
-    pump()
+    pump(1.6)
     window.get_pixbuf().savev(str(out / (name + '.png')), 'png', [], [])
     panel.close()
     window.destroy()
@@ -53,9 +53,8 @@ if __name__ == '__main__':
         ('both-out', (True, False, False)),
         ('case-closed', (False, True, True)),
         ('case-open', (True, True, True)),
-        ('left-out', (True, False, True)),
-        ('closed-pod-out', (False, False, True)),
     ):
-        capture(out, name, 980, 660, pose)
-    capture(out, 'narrow', 420, 650, (True, True, False))
+        capture(out, name, 520, 760, pose)
+    capture(out, 'narrow', 380, 640, (True, True, False))
+    capture(out, 'wide', 980, 660, (True, False, False))
     print(out)

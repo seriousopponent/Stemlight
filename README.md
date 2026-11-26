@@ -9,11 +9,11 @@ A native GTK app for using AirPods on Linux. Check each earbud’s battery, drag
 On Pop!_OS or Ubuntu with PipeWire, install the runtime dependencies and open the app from the checkout.
 
 ```sh
-sudo apt install bluez python3-gi gir1.2-gtk-3.0 librsvg2-common python3-cryptography pulseaudio-utils
+sudo apt install bluez python3-gi python3-gi-cairo gir1.2-gtk-3.0 librsvg2-common python3-cryptography pulseaudio-utils
 ./run.sh
 ```
 
-Pair your AirPods in the desktop’s Bluetooth settings and open **Live**. To explore the controls and independent lid and earbud animations without connecting to a device, run `./run.sh --demo`. Preview battery percentages are sample data.
+Pair your AirPods in the desktop’s Bluetooth settings and open FreePods. To explore the controls without connecting to a device, run `./run.sh --demo` or turn on **Preview** in the menu; click a battery ring to open the case or move an earbud. Preview battery percentages are sample data.
 
 To install the application menu entry and a desktop shortcut, keep the checkout in place and run the installer as your normal user.
 
@@ -25,8 +25,10 @@ Open **FreePods** from the application menu or run `~/.local/bin/freepods`.
 
 ## Controls
 
-- **Listening mode.** Drag the slider, use the arrow keys or select a mode in the list. A drag sends one request on release. The app distinguishes pending and confirmed selections, retries delayed commands and exposes **Retry** if the accessory does not confirm. **Off** appears when supported.
-- **Battery and position.** The control channel reports charge and earbud position. Nearby Bluetooth advertisements can supply approximate levels. **Detect case lid** enables Bluetooth scanning. The app associates rotating addresses with the paired device using an identity key held in memory. Unknown values appear as a dash.
+FreePods uses a dark interface built for GTK. Battery rings, the listening-mode selector and the product view animate only while something changes and follow the desktop’s reduced-motion setting. Messages appear only when something needs attention. Settings and connection actions live in the menu at the top right.
+
+- **Listening mode.** Click a mode, drag the pill or use the arrow keys. A drag sends one request on release. The pill pulses while the earbuds confirm a change, shakes if they do not, and a **Retry** button appears. **Off** appears when supported.
+- **Battery and position.** The control channel reports charge and earbud position. Nearby Bluetooth advertisements can supply approximate levels, shown with ≈. **Detect case lid** enables Bluetooth scanning. The app associates rotating addresses with the paired device using an identity key held in memory. Unknown values appear as a dash.
 - **Case and connection.** With lid detection on, a confirmed closed case with both buds inside pauses local AirPods playback and releases the connection. Reopening or removing an earbud allows the control channel to reconnect. **Connect audio** opens the audio profile manually. **Disconnect** suspends automatic reconnection for the session.
 - **Automatic switching.** Start audible playback in an MPRIS player to take over from another device. FreePods checks the player’s process and live audio stream before moving it. Playback already running at startup does not request a handoff. Another device can take over when it reports actual playback. Muted scrolling depends on the media activity that the phone reports. A call or explicit request to switch back takes priority.
 - **Speaker handoff.** With WirePlumber 0.5, PipeWire, `pactl`, `pw-cli` and `setpriv`, FreePods temporarily parks the built-in speaker output while waiting for the AirPods. Other sounds directed there are also silent during that interval. The speaker becomes available again once the player’s streams reach the AirPods, or when switching is disabled or the app closes.
@@ -36,7 +38,7 @@ Open **FreePods** from the application menu or run `~/.local/bin/freepods`.
 
 ### Setting up automatic switching
 
-Open **Live → Automatic switching**. If **Set up** appears, it offers to change the BlueZ DeviceID for simultaneous connections with Apple devices. The optional setup asks for administrator authorization through `pkexec`, backs up `/etc/bluetooth/main.conf` to `main.conf.freepods.bak` and restarts Bluetooth. Existing Bluetooth connections briefly disconnect. A failed restart restores the previous configuration.
+Open the menu and turn on **Automatic switching**. If **Set up** appears, it offers to change the BlueZ DeviceID for simultaneous connections with Apple devices. The optional setup asks for administrator authorization through `pkexec`, backs up `/etc/bluetooth/main.conf` to `main.conf.freepods.bak` and restarts Bluetooth. Existing Bluetooth connections briefly disconnect. A failed restart restores the previous configuration.
 
 AirPods decide which events to report. FreePods sends the computer’s Bluetooth name after a handoff. In a live iPhone test the iOS banner still read “Moved to iPhone” while audio was playing from Linux. Not every app exposes MPRIS or the process information needed for automatic switching. The setting is stored in `~/.config/freepods/preferences.json`. Preferences saved under `~/.config/airpods-panel` by earlier versions move there automatically.
 
@@ -44,7 +46,7 @@ AirPods decide which events to report. FreePods sends the computer’s Bluetooth
 
 The public build includes original scalable illustrations of the case and earbuds. The app animates the lid, each earbud and the focus position independently, respects the desktop’s reduced-motion preference and stops animating when hidden. A complete locally rendered product pack is also supported. Its optional Blender recipe lives in `tools/render_product.py`. See [third-party notices](THIRD_PARTY_NOTICES.md) for sources and redistribution details.
 
-The product view uses artwork rendered from [Rare UI’s Fluid Orb](https://www.rareui.com/components/fluidorb). The frame is bundled so GTK can show it offline. Listening controls, battery readouts and connection settings sit beside the case on a wide screen and below it on a narrow one. The keyboard-accessible selector and battery transitions draw on [Rare UI](https://www.rareui.com/).
+On a wide window the controls stay centred beneath the product; on a narrow one they shrink to fit. The interface uses the desktop font and switches GTK to its dark theme for its own window.
 
 ```sh
 dbus-run-session -- env AIRPODS_TEST_PRIVATE_BUS=1 /usr/bin/python3 -m unittest discover -s tests -v

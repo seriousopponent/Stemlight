@@ -11,23 +11,23 @@ from . import desktop
 from .battery import LowBatteryWatch
 from .bluetooth import Bluetooth
 from .protocol import Mode, Part, Telemetry
-from .scene import Motion, ProductScene
 from .routing import AutomaticRouting
+from .scene import ProductScene
 from .system_setup import multipoint_configured
+from .widgets import BatteryRing, Glow, ModeSelector
 
 ICONS = Path(__file__).with_name("assets") / "icons"
-MODE_NAMES = {Mode.CANCEL: "Noise cancellation", Mode.TRANSPARENT: "Transparency",
+MODE_NAMES = {Mode.CANCEL: "Noise Cancellation", Mode.TRANSPARENT: "Transparency",
               Mode.ADAPTIVE: "Adaptive", Mode.OFF: "Off"}
 MODE_LABELS = {**MODE_NAMES, Mode.CANCEL: "ANC"}
 MODE_ORDER = (Mode.OFF, Mode.TRANSPARENT, Mode.ADAPTIVE, Mode.CANCEL)
-MODE_ICONS = {Mode.OFF: "mode-off", Mode.TRANSPARENT: "mode-transparent",
-              Mode.ADAPTIVE: "mode-adaptive", Mode.CANCEL: "mode-cancel"}
 DEMO = Telemetry(Part(84, True, True), Part(78, False, False), Part(63), Mode.CANCEL, True)
+CONTENT_WIDTH = 520
 
 
-def label(text="", css=None):
+def label(text="", *classes):
     widget = Gtk.Label(label=text, xalign=0)
-    if css:
+    for css in classes:
         widget.get_style_context().add_class(css)
     return widget
 
@@ -49,28 +49,10 @@ def state_class(widget, css, enabled):
     (context.add_class if enabled else context.remove_class)(css)
 
 
-def icon(name):
-    image = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
-    image.set_pixel_size(16)
-    return image
-
-
-def asset_icon(name, size=20):
-    image = Gtk.Image.new_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(str(ICONS / f"{name}.svg"))),
-                                    Gtk.IconSize.MENU)
-    image.set_pixel_size(size)
-    return image
-
-
-def button(text, callback, glyph=None):
-    widget = Gtk.Button()
-    content = box(spacing=7)
-    content.set_halign(Gtk.Align.CENTER)
-    if glyph:
-        content.pack_start(icon(glyph), False, False, 0)
-    title = label(text)
-    content.pack_start(title, False, False, 0)
-    widget.add(content)
+def button(text, callback, *classes):
+    widget = styled(Gtk.Button(), *classes)
+    title = Gtk.Label(label=text)
+    widget.add(title)
     widget.get_accessible().set_name(text)
     widget.connect("clicked", callback)
     return widget, title
@@ -80,246 +62,6 @@ def set_button(widget, title, value):
     title.set_text(value)
     widget.get_accessible().set_name(value)
 
-
-class BatteryRow:
-    def __init__(self, title, glyph):
-        self.widget = styled(box(spacing=8), "battery-row")
-        main = box(True, 5)
-        top = box(spacing=7)
-        top.pack_start(asset_icon(glyph, 18), False, False, 0)
-        top.pack_start(label(title, "part-name"), True, True, 0)
-        self.power = asset_icon("charge", 16)
-        self.power.set_no_show_all(True)
-        self.power.set_tooltip_text("Charging")
-        top.pack_end(self.power, False, False, 0)
-        self.level = label("—", "part-level")
-        self.readout = Gtk.Stack(transition_duration=180)
-        self.readout.add(self.level)
-        self.next_level = label("—", "part-level")
-        self.readout.add(self.next_level)
-        self.readout.show_all()
-        self.last_value = None
-        main.pack_start(top, False, False, 0)
-        main.pack_start(self.readout, False, False, 0)
-        self.bar = Gtk.ProgressBar()
-        self.bar.get_accessible().set_name(f"{title} battery level")
-        main.pack_start(self.bar, False, False, 0)
-        self.widget.pack_start(main, True, True, 0)
-
-    def show(self, part, approximate=False):
-        value = part.level
-        text = "—" if value is None else f"{'≈' if approximate else ''}{value}%"
-        if text != self.level.get_text():
-            motion = Gtk.StackTransitionType.NONE
-            if value is not None and self.last_value is not None and self.readout.get_mapped():
-                motion = (Gtk.StackTransitionType.SLIDE_UP if value > self.last_value
-                          else Gtk.StackTransitionType.SLIDE_DOWN)
-            self.readout.set_transition_type(motion)
-            self.next_level.set_text(text)
-            self.readout.set_visible_child(self.next_level)
-            self.level, self.next_level = self.next_level, self.level
-            self.readout.get_accessible().set_name(text)
-        self.last_value = value
-        self.bar.set_fraction(0 if value is None else value / 100)
-        state_class(self.bar, "low", value is not None and value <= 20)
-        self.power.set_visible(part.charging)
-
-
-class ListeningBar(Gtk.Scale):
-    """Continuous pointer tracking with a single mode request at release."""
-    def __init__(self, on_mode):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
-        styled(self, "listening-bar")
-        self.set_draw_value(False)
-        self.set_has_origin(False)
-        self.set_round_digits(-1)
-        self.set_hexpand(True)
-        self.get_accessible().set_name("Listening mode")
-        self.on_mode = on_mode
-        self.modes = ()
-        self.dragging = False
-        self.syncing = False
-        self.commit_source = 0
-        self.desired_index = None
-        self.glide = Motion(0, 0)
-        self.glide_tick = None
-        self.initialised = False
-        self.pointer_target = None
-        self.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK)
-        self.connect("button-press-event", self._press)
-        self.connect("motion-notify-event", self._motion)
-        self.connect("button-release-event", self._release)
-        self.connect("grab-broken-event", self._release)
-        self.connect("value-changed", self._changed)
-        self.connect("change-value", self._change_value)
-        self.connect("unmap", lambda _: self.cancel())
-        self.get_settings().connect("notify::gtk-enable-animations", self._animation_preference)
-
-    @property
-    def target_value(self):
-        return self.glide.target if self.glide_tick is not None else self.get_value()
-
-    def sync(self, modes, confirmed, pending, enabled):
-        changed = modes != self.modes
-        if changed or not enabled:
-            self.cancel()
-        if changed:
-            self.syncing = True
-            self.modes = modes
-            self.set_range(0, len(modes) - 1)
-            self.set_increments(1, 1)
-            self.clear_marks()
-            for index in range(len(modes)):
-                self.add_mark(index, Gtk.PositionType.BOTTOM, None)
-            self.syncing = False
-        position = pending or confirmed
-        if not self.dragging and not self.commit_source:
-            self._animate_to(modes.index(position) if position in modes else 0,
-                             animate=self.initialised and not changed and enabled)
-        self.initialised = True
-        state_class(self, "mode-unknown", position is None)
-        state_class(self, "mode-pending", pending is not None)
-        self.set_sensitive(enabled)
-        self.get_accessible().set_description(MODE_NAMES.get(position, "Waiting for mode information"))
-
-    def _set_visual(self, value):
-        self.syncing = True
-        self.set_value(value)
-        self.syncing = False
-
-    def _stop_glide(self):
-        if self.glide_tick is not None:
-            self.remove_tick_callback(self.glide_tick)
-            self.glide_tick = None
-
-    def _animate_to(self, value, animate=True):
-        value = max(0, min(len(self.modes) - 1, value))
-        if self.glide_tick is not None and self.glide.target == value:
-            return
-        self._stop_glide()
-        if not animate or not self.get_mapped() or not self.get_settings().get_property("gtk-enable-animations"):
-            self.glide.snap(value)
-            self._set_visual(value)
-            return
-        if abs(value - self.get_value()) < .001:
-            self.glide.snap(value)
-            self._set_visual(value)
-            return
-        self.glide.snap(self.get_value())
-        self.glide.move(value, GLib.get_monotonic_time() / 1_000_000, .24)
-        self.glide_tick = self.add_tick_callback(self._frame)
-
-    def _frame(self, widget, clock):
-        now = GLib.get_monotonic_time() / 1_000_000
-        self._set_visual(self.glide.sample(now))
-        if self.glide.done(now):
-            self.glide_tick = None
-            return False
-        return True
-
-    def _animation_preference(self, settings, spec):
-        if not settings.get_property("gtk-enable-animations"):
-            target = self.target_value
-            self._stop_glide()
-            self.glide.snap(target)
-            self._set_visual(target)
-
-    def cancel(self):
-        self.dragging = False
-        self.pointer_target = None
-        self.desired_index = None
-        if self.has_grab():
-            self.grab_remove()
-        target = self.target_value
-        self._stop_glide()
-        self._set_visual(target)
-        self._cancel_commit()
-
-    def _cancel_commit(self):
-        if self.commit_source:
-            GLib.source_remove(self.commit_source)
-            self.commit_source = 0
-
-    def _pointer_value(self, x):
-        area = self.get_range_rect()
-        start, end = self.get_slider_range()
-        half = (end - start) / 2
-        width = max(1, area.width - 2 * half)
-        return max(0, min(len(self.modes) - 1, (x - area.x - half) / width * (len(self.modes) - 1)))
-
-    def _press(self, widget, event):
-        if event.button != 1:
-            return False
-        self._cancel_commit()
-        self.desired_index = None
-        self.dragging = True
-        self.grab_focus()
-        if hasattr(event, 'x'):
-            self.grab_add()
-            self.pointer_target = self._pointer_value(event.x)
-            self._animate_to(self.pointer_target)
-        return True
-
-    def _motion(self, widget, event):
-        if not self.dragging:
-            return False
-        self._stop_glide()
-        self.pointer_target = self._pointer_value(event.x)
-        self._set_visual(self.pointer_target)
-        return True
-
-    def _release(self, widget, event):
-        if not self.dragging:
-            return False
-        self.dragging = False
-        if self.has_grab():
-            self.grab_remove()
-        self.desired_index = round(self.pointer_target if self.pointer_target is not None else self.get_value())
-        self.pointer_target = None
-        self._cancel_commit()
-        self.commit_source = GLib.idle_add(self._commit)
-        return True
-
-    def _changed(self, widget):
-        if not self.syncing and not self.dragging:
-            self._cancel_commit()
-            self.desired_index = round(self.get_value())
-            self.commit_source = GLib.timeout_add(110, self._commit)
-
-    def _change_value(self, widget, scroll, value):
-        if self.syncing or not self.modes:
-            return False
-        forward = (Gtk.ScrollType.STEP_FORWARD, Gtk.ScrollType.STEP_RIGHT, Gtk.ScrollType.STEP_DOWN,
-                   Gtk.ScrollType.PAGE_FORWARD, Gtk.ScrollType.PAGE_RIGHT, Gtk.ScrollType.PAGE_DOWN)
-        backward = (Gtk.ScrollType.STEP_BACKWARD, Gtk.ScrollType.STEP_LEFT, Gtk.ScrollType.STEP_UP,
-                    Gtk.ScrollType.PAGE_BACKWARD, Gtk.ScrollType.PAGE_LEFT, Gtk.ScrollType.PAGE_UP)
-        base = self.desired_index if self.desired_index is not None else round(self.target_value)
-        target = base + 1 if scroll in forward else base - 1 if scroll in backward else round(value)
-        self.desired_index = max(0, min(len(self.modes) - 1, target))
-        self._animate_to(self.desired_index)
-        self._cancel_commit()
-        self.commit_source = GLib.timeout_add(110, self._commit)
-        return True
-
-    def select(self, mode):
-        if self.get_sensitive() and mode in self.modes:
-            self._cancel_commit()
-            self._stop_glide()
-            self.dragging = False
-            self.pointer_target = None
-            if self.has_grab():
-                self.grab_remove()
-            self.desired_index = self.modes.index(mode)
-            self._commit()
-
-    def _commit(self):
-        self.commit_source = 0
-        if self.get_sensitive() and self.modes:
-            index = self.desired_index if self.desired_index is not None else round(self.get_value())
-            self.desired_index = None
-            self._animate_to(index)
-            self.on_mode(self.modes[index])
-        return GLib.SOURCE_REMOVE
 
 class Panel:
     def __init__(self, demo=False):
@@ -346,212 +88,301 @@ class Panel:
         self.ble_lid = None
         self.last_pod_positions = [None, None]
         self.syncing_picker = False
+        self.syncing_switches = False
+        self.toast_key = None
+        self.toast_dismissed = None
+        self.toast_action = None
         self.low_battery = LowBatteryWatch(self._notify_low_battery)
         self.backend = Bluetooth(self._devices, self._control, self._advertisement)
         self.backend_started = False
         self.closed = False
         self.multipoint_ready = multipoint_configured()
         self.setup_process = None
-        self._build()
-        self.routing = AutomaticRouting(self.backend, self._routing_report)
-        self.routing_switch.set_active(self.routing.enabled)
-        self.set_demo(demo, animate=False)
-
-    def _build(self):
-        self.root = styled(box(True), "freepods")
-        self.header = self._build_header()
-        self.scroll = Gtk.ScrolledWindow()
-        self.scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
-        self.root.pack_start(self.scroll, True, True, 0)
-        self.columns = styled(box(True, 24), "workspace")
-        self.scroll.add(self.columns)
-
-        self.product_column = self._build_sleeve()
-        self.product_column.set_hexpand(True)
-        self.columns.pack_start(self.product_column, True, True, 0)
-
-        self.controls = styled(box(True, 0), "controls")
-        self.controls.set_valign(Gtk.Align.START)
-        self.controls.set_hexpand(False)
-        self.controls.pack_start(self._build_modes(), False, False, 0)
-        self.controls.pack_start(self._build_batteries(), False, False, 0)
-        self.controls.pack_start(self._build_routing(), False, False, 0)
-        self.controls.pack_start(self._build_background(), False, False, 0)
-        self.live_bar = self._build_connection()
-        self.controls.pack_start(self.live_bar, False, False, 0)
-        self.columns.pack_start(self.controls, False, True, 0)
         self.layout_width = 0
         self.layout_source = 0
-        self.scroll.connect("size-allocate", self._schedule_layout)
+        self._build()
+        self.routing = AutomaticRouting(self.backend, self._routing_report)
+        self.syncing_switches = True
+        self.routing_switch.set_active(self.routing.enabled)
+        self.syncing_switches = False
+        self.set_demo(demo, animate=False)
+
+    # -- construction ---------------------------------------------------------
+    def _build(self):
+        self.header = self._build_header()
+        self.root = styled(Gtk.Overlay(), "freepods")
+        page = box(True)
+        self.root.add(page)
+
+        stage = Gtk.Overlay()
+        stage.set_vexpand(True)
+        self.glow = Glow()
+        stage.add(self.glow)
+        self.scene = ProductScene()
+        self.scene.set_size_request(280, 250)
+        stage.add_overlay(self.scene)
+        stage.set_overlay_pass_through(self.scene, True)
+        page.pack_start(stage, True, True, 0)
+
+        self.controls = styled(box(True, 18), "controls")
+        self.controls.set_halign(Gtk.Align.CENTER)
+        rings = box(spacing=10)
+        rings.set_homogeneous(True)
+        rings.set_halign(Gtk.Align.CENTER)
+        self.battery_rows = [BatteryRing("left", "Left earbud"), BatteryRing("case", "Case"),
+                             BatteryRing("right", "Right earbud")]
+        for delay, ring in zip((0, .08, .16), self.battery_rows):
+            ring.delay = delay
+            rings.pack_start(ring, False, False, 0)
+        # Telemetry order stays left, right, case.
+        self.left_ring, self.case_ring, self.right_ring = self.battery_rows
+        self.battery_rows = [self.left_ring, self.right_ring, self.case_ring]
+        self.controls.pack_start(rings, False, False, 0)
+        self.mode_bar = ModeSelector(self._set_mode, MODE_NAMES, MODE_LABELS)
+        self.controls.pack_start(self.mode_bar, False, False, 0)
+        page.pack_start(self.controls, False, False, 0)
+
+        self.root.add_overlay(self._build_toast())
+        self.root.show_all()
+        self.root.connect("size-allocate", self._schedule_layout)
 
     def _build_header(self):
-        header = styled(Gtk.HeaderBar(), "panel-header")
+        header = styled(Gtk.HeaderBar(), "freepods-header")
         header.set_show_close_button(True)
-        header.set_decoration_layout(":minimize,maximize,close")
-        header.set_has_subtitle(False)
-        brand = box(spacing=9)
-        brand.set_tooltip_text("FreePods")
-        brand.pack_start(asset_icon("freepods", 25), False, False, 0)
-        brand.pack_start(label("FreePods", "brand-title"), False, False, 0)
-        header.pack_start(brand)
-        view = styled(box(), "view-switch")
-        self.live_button, _ = button("Live", lambda _: self.set_demo(False))
-        self.demo_button, _ = button("Preview", lambda _: self.set_demo(True))
-        for control in (self.live_button, self.demo_button):
-            view.pack_start(control, False, False, 0)
-        header.set_custom_title(view)
+        header.set_has_subtitle(True)
+        self.settings_button = Gtk.MenuButton()
+        self.settings_button.set_image(Gtk.Image.new_from_icon_name("open-menu-symbolic", Gtk.IconSize.BUTTON))
+        self.settings_button.get_accessible().set_name("Settings")
+        self.settings_button.set_tooltip_text("Settings")
+        self.settings_button.set_popover(self._build_settings())
+        header.pack_end(self.settings_button)
         header.show_all()
         return header
 
-    def _build_sleeve(self):
-        sleeve = styled(Gtk.EventBox(), "sleeve")
-        page = box(True)
-        sleeve.add(page)
-        self.product = styled(label("AirPods Pro 3"), "product-title")
-        self.product.set_line_wrap(True)
-        self.product.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
-        self.product.set_lines(2)
-        self.product.set_ellipsize(Pango.EllipsizeMode.END)
-        self.product.set_max_width_chars(18)
-        page.pack_start(self.product, False, False, 0)
-        self.scene = ProductScene()
-        page.pack_start(self.scene, True, True, 0)
+    def _switch_row(self, title, handler, accessible):
+        row = styled(box(True, 2), "setting-row")
+        line = box(spacing=18)
+        line.pack_start(label(title, "setting-title"), True, True, 0)
+        switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        switch.get_accessible().set_name(accessible)
+        switch.connect("notify::active", handler)
+        line.pack_end(switch, False, False, 0)
+        row.pack_start(line, False, False, 0)
+        hint = label("", "dim-label", "setting-hint")
+        hint.set_line_wrap(True)
+        hint.set_max_width_chars(34)
+        hint.set_no_show_all(True)
+        row.pack_start(hint, False, False, 0)
+        return row, switch, hint
 
-        caption = styled(box(spacing=10), "caption")
-        self.status_pill = styled(box(spacing=7), "connection-status")
-        dot = styled(Gtk.Box(valign=Gtk.Align.CENTER), "status-dot")
-        self.status_pill.pack_start(dot, False, False, 0)
-        self.status = label("", "status-text")
-        self.status_pill.pack_start(self.status, False, False, 0)
-        caption.pack_start(self.status_pill, False, False, 0)
-        self.pose_hint = label("", "pose-text")
-        self.pose_hint.set_xalign(1)
-        self.pose_hint.set_ellipsize(Pango.EllipsizeMode.END)
-        caption.pack_end(self.pose_hint, True, True, 0)
-        page.pack_start(caption, False, False, 0)
+    def _build_settings(self):
+        popover = styled(Gtk.Popover(), "settings")
+        content = styled(box(True, 2), "settings-content")
+        popover.add(content)
 
-        section = box(True)
-        section.pack_start(sleeve, True, True, 0)
-        self.motion_bar = styled(box(spacing=7), "motion-bar")
-        self.lid_button, self.lid_title = button("Close case", lambda _: self._motion(0))
-        self.left_button, self.left_title = button("Remove left", lambda _: self._motion(1))
-        self.right_button, self.right_title = button("Return right", lambda _: self._motion(2))
-        for control in (self.lid_button, self.left_button, self.right_button):
-            self.motion_bar.pack_start(control, False, False, 0)
-        section.pack_start(self.motion_bar, False, False, 0)
-        self.motion_bar.show_all()
-        self.motion_bar.set_no_show_all(True)
-        return section
+        self.picker = Gtk.ComboBoxText()
+        for cell in self.picker.get_cells():
+            if isinstance(cell, Gtk.CellRendererText):
+                cell.set_properties(ellipsize=Pango.EllipsizeMode.END, max_width_chars=24)
+        self.picker.set_no_show_all(True)
+        self.picker.get_accessible().set_name("Paired AirPods")
+        self.picker.connect("changed", self._select)
+        content.pack_start(self.picker, False, False, 4)
 
-    def _build_batteries(self):
-        section = styled(box(True, 10), "battery-section")
-        section.pack_start(label("Battery", "section-title"), False, False, 0)
-        strip = styled(box(spacing=18), "battery-strip")
-        strip.set_homogeneous(True)
-        self.battery_rows = [BatteryRow(title, glyph) for title, glyph in
-                             (("Left bud", "left"), ("Right bud", "right"), ("Case", "case"))]
-        for row in self.battery_rows:
-            strip.pack_start(row.widget, True, True, 0)
-        section.pack_start(strip, False, False, 0)
-        return section
-
-    def _build_modes(self):
-        section = styled(box(True, 0), "mode-section")
-        section.pack_start(label("Listening mode", "section-title"), False, False, 0)
-        self.mode_options = styled(box(True), "mode-options")
-        self.mode_buttons = {}
-        self.syncing_mode_options = False
-        descriptions = {Mode.OFF: "Standard playback", Mode.TRANSPARENT: "Hear your surroundings",
-                        Mode.ADAPTIVE: "Adjust to ambient sound", Mode.CANCEL: "Reduce background noise"}
-        for mode in MODE_ORDER:
-            option = styled(Gtk.ToggleButton(), "mode-option")
-            row = box(spacing=12)
-            row.pack_start(asset_icon(MODE_ICONS[mode], 34), False, False, 0)
-            words = box(True, 2)
-            words.pack_start(label(MODE_NAMES[mode], "option-name"), False, False, 0)
-            words.pack_start(label(descriptions[mode], "option-help"), False, False, 0)
-            row.pack_start(words, True, True, 0)
-            indicator = styled(Gtk.Box(valign=Gtk.Align.CENTER), "selection-dot")
-            row.pack_end(indicator, False, False, 0)
-            option.add(row)
-            option.get_accessible().set_name(MODE_NAMES[mode])
-            option.get_accessible().set_description(descriptions[mode])
-            option.connect("clicked", self._choose_mode, mode)
-            option.connect("key-press-event", self._mode_key, mode)
-            option.show_all()
-            option.set_no_show_all(True)
-            self.mode_buttons[mode] = option
-            self.mode_options.pack_start(option, False, False, 0)
-        section.pack_start(self.mode_options, False, False, 0)
-        self.mode_bar = ListeningBar(self._set_mode)
-        section.pack_start(self.mode_bar, False, False, 0)
-        feedback = box(spacing=7)
-        self.mode_hint = label("", "mode-value")
-        self.mode_hint.set_line_wrap(True)
-        self.mode_hint.set_max_width_chars(32)
-        feedback.pack_start(self.mode_hint, True, True, 0)
-        self.mode_retry, _ = button("Retry", lambda _: self._set_mode(self.pending_mode))
-        self.mode_retry.show_all()
-        self.mode_retry.set_no_show_all(True)
-        feedback.pack_end(self.mode_retry, False, False, 0)
-        section.pack_start(feedback, False, False, 0)
-        self.mode_feedback = feedback
-        feedback.show_all()
-        feedback.set_no_show_all(True)
-        return section
-
-    def _build_routing(self):
-        section = styled(box(True, 5), "setting-section")
-        line = box(spacing=8)
-        line.pack_start(label("Automatic switching", "setting-title"), True, True, 0)
-        self.routing_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-        self.routing_switch.get_accessible().set_name("Automatic switching between devices")
-        self.routing_switch.connect("notify::active", self._routing_changed)
-        line.pack_end(self.routing_switch, False, False, 0)
-        section.pack_start(line, False, False, 0)
-        self.routing_hint = label("", "muted")
-        self.routing_hint.set_line_wrap(True)
-        self.routing_hint.set_max_width_chars(31)
-        section.pack_start(self.routing_hint, False, False, 0)
-        self.routing_setup, _ = button("Set up", self._setup_routing)
+        row, self.routing_switch, self.routing_hint = self._switch_row(
+            "Automatic switching", self._routing_changed, "Automatic switching between devices")
+        self.routing_setup, _ = button("Set up…", self._setup_routing, "suggested-action")
         self.routing_setup.set_halign(Gtk.Align.START)
-        self.routing_setup.show_all()
         self.routing_setup.set_no_show_all(True)
-        self.routing_setup.hide()
-        section.pack_start(self.routing_setup, False, False, 0)
-        return section
+        self.routing_setup.get_child().show()
+        row.pack_start(self.routing_setup, False, False, 4)
+        content.pack_start(row, False, False, 0)
 
-    def _build_background(self):
-        section = styled(box(True, 5), "setting-section")
-        line = box(spacing=8)
-        line.pack_start(label("Run in background", "setting-title"), True, True, 0)
-        self.background_switch = Gtk.Switch(active=desktop.runs_in_background(), valign=Gtk.Align.CENTER)
-        self.background_switch.get_accessible().set_name("Keep running after the window closes and start at login")
-        self.background_switch.connect("notify::active", self._background_changed)
-        line.pack_end(self.background_switch, False, False, 0)
-        section.pack_start(line, False, False, 0)
-        self.background_hint = label("", "muted")
-        self.background_hint.set_line_wrap(True)
-        self.background_hint.set_max_width_chars(31)
-        section.pack_start(self.background_hint, False, False, 0)
+        row, self.scan_switch, _ = self._switch_row(
+            "Detect case lid", self._scan_changed, "Detect case lid over Bluetooth")
+        self.scan_switch.set_active(True)
+        content.pack_start(row, False, False, 0)
+
+        row, self.background_switch, self.background_hint = self._switch_row(
+            "Run in background", self._background_changed,
+            "Keep running after the window closes and start at login")
+        self.background_switch.set_active(desktop.runs_in_background())
+        content.pack_start(row, False, False, 0)
+
+        row, self.demo_switch, _ = self._switch_row(
+            "Preview", self._demo_changed, "Preview without connecting to AirPods")
+        content.pack_start(row, False, False, 0)
+
+        content.pack_start(styled(Gtk.Separator(), "settings-separator"), False, False, 6)
+        self.live_bar = actions = box(spacing=6)
+        self.connect_button, self.connect_title = button("Connect", self._connect_clicked)
+        self.audio_button, _ = button("Connect audio", self._connect_audio_clicked)
+        self.audio_button.set_no_show_all(True)
+        self.audio_button.get_child().show()
+        actions.pack_start(self.connect_button, True, True, 0)
+        actions.pack_start(self.audio_button, True, True, 0)
+        content.pack_start(actions, False, False, 0)
+        self.bluetooth_hint = label("", "dim-label", "setting-hint")
+        self.bluetooth_hint.set_ellipsize(Pango.EllipsizeMode.END)
+        content.pack_start(self.bluetooth_hint, False, False, 2)
+        content.show_all()
         self._background_report()
-        return section
+        return popover
+
+    def _build_toast(self):
+        self.toast = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
+                                  transition_duration=260)
+        self.toast.set_halign(Gtk.Align.CENTER)
+        self.toast.set_valign(Gtk.Align.START)
+        card = styled(box(spacing=10), "toast")
+        self.toast_label = label("", "toast-title")
+        self.toast_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.toast_label.set_max_width_chars(36)
+        card.pack_start(self.toast_label, True, True, 0)
+        self.toast_button, self.toast_button_title = button("", self._toast_clicked, "suggested-action", "pill")
+        self.toast_button.set_no_show_all(True)
+        self.toast_button.get_child().show()
+        card.pack_start(self.toast_button, False, False, 0)
+        close = styled(Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.MENU),
+                       "flat", "circular")
+        close.get_accessible().set_name("Dismiss")
+        close.connect("clicked", self._dismiss_toast)
+        card.pack_start(close, False, False, 0)
+        self.toast.add(card)
+        # Retry is the toast's action while a mode change is unconfirmed.
+        self.mode_retry = self.toast_button
+        return self.toast
+
+    # -- layout -----------------------------------------------------------------
+    def _schedule_layout(self, widget, allocation):
+        if self.layout_width == allocation.width:
+            return
+        self.layout_width = allocation.width
+        if not self.layout_source:
+            self.layout_source = GLib.idle_add(self._apply_layout)
+
+    def _apply_layout(self):
+        self.layout_source = 0
+        width = max(300, min(CONTENT_WIDTH, self.layout_width - 32))
+        if self.controls.get_size_request().width != width:
+            self.controls.set_size_request(width, -1)
+        state_class(self.root, "compact", self.layout_width < 440)
+        return GLib.SOURCE_REMOVE
+
+    # -- settings -----------------------------------------------------------------
+    def _routing_changed(self, widget, spec):
+        if self.syncing_switches or not hasattr(self, "routing"):
+            return
+        self.routing.set_enabled(widget.get_active())
+
+    def _routing_report(self, message):
+        setup = bool(not self.demo and hasattr(self, 'routing') and self.routing.enabled and not self.multipoint_ready)
+        self.routing_setup.set_visible(setup)
+        text = ('Runs in Live mode' if self.demo else
+                'Needs a one-time Bluetooth setup' if setup else
+                message if hasattr(self, 'routing') and self.routing.enabled else '')
+        self.routing_hint.set_text(text)
+        self.routing_hint.set_visible(bool(text))
+        if hasattr(self, 'routing'):
+            self._render_toast()
 
     def _background_report(self, error=False):
         text = ("Could not update the login item" if error else
-                "Battery, low-battery alerts and switching stay active after you close the window. "
-                "Starts at login · Ctrl+Q quits" if self.background_switch.get_active() else
-                "Closing the window quits FreePods")
+                "Starts at login · Ctrl+Q quits" if self.background_switch.get_active() else "")
         self.background_hint.set_text(text)
+        self.background_hint.set_visible(bool(text))
 
-    def _background_changed(self, widget, spec):
-        try:
-            desktop.set_runs_in_background(widget.get_active())
-        except OSError:
-            self._background_report(error=True)
+    def _demo_changed(self, widget, spec):
+        if not self.syncing_switches:
+            self.set_demo(widget.get_active())
+
+    def set_demo(self, demo, *, animate=True):
+        if self.demo == demo:
             return
-        self._background_report()
+        self.demo = demo
+        self.syncing_switches = True
+        self.demo_switch.set_active(demo)
+        self.syncing_switches = False
+        self.routing.set_active(not demo and self.multipoint_ready)
+        state_class(self.root, "preview", demo)
+        self.live_bar.set_visible(not demo)
+        self.bluetooth_hint.set_visible(not demo)
+        for ring, channel in ((self.left_ring, 1), (self.right_ring, 2), (self.case_ring, 0)):
+            ring.set_interactive((lambda channel=channel: self._motion(channel)) if demo else None)
+        self._clear_near()
+        self._reset_telemetry()
+        self.mode_bar.cancel()
+        if not demo and not self.backend_started:
+            self.backend_started = True
+            self.backend.start()
+        self.backend.set_active(not demo)
+        if demo:
+            self._draw_demo(animate=animate)
+        else:
+            self.scene.pose(False, True, True, False, animate=False)
+            self._render()
 
+    # -- toast ---------------------------------------------------------------------
+    def _toast_state(self):
+        """The single most useful message for this moment, or None."""
+        if self.demo:
+            return None
+        if self.mode_failed and self.control == 'ready' and self.pending_mode is not None:
+            return ('mode', f'{MODE_LABELS[self.pending_mode]} not confirmed', 'Retry',
+                    lambda: self._set_mode(self.pending_mode))
+        if self.connection_message:
+            return ('message', self.connection_message, None, None)
+        if not self.available:
+            return ('bluetooth', 'Waiting for Bluetooth', None, None)
+        if not self.powered:
+            return ('bluetooth', 'Bluetooth is off', 'Settings', self._open_bluetooth_settings)
+        if not self.selected:
+            return ('bluetooth', 'Pair your AirPods to begin', 'Settings', self._open_bluetooth_settings)
+        if self.routing.enabled and not self.multipoint_ready:
+            return ('setup', 'Automatic switching needs setup', 'Set up', lambda: self._setup_routing(None))
+        if (self.control == 'ready' and self.powered and not self.selected.audio_connected
+                and self.action is None):
+            return ('audio', 'Audio is not connected', 'Connect', lambda: self._connect_audio_clicked(None))
+        return None
+
+    def _render_toast(self):
+        state = self._toast_state()
+        key = state[:2] if state else None
+        if state and key == self.toast_dismissed:
+            state = None
+        if not state:
+            self.toast.set_reveal_child(False)
+            self.toast_action = None
+            if key is None:
+                self.toast_dismissed = None
+            return
+        _, text, action, callback = state
+        self.toast_label.set_text(text)
+        self.toast_label.set_tooltip_text(text)
+        self.toast_action = callback
+        self.toast_button.set_visible(bool(action))
+        if action:
+            set_button(self.toast_button, self.toast_button_title, action)
+        self.toast_key = key
+        self.toast.set_reveal_child(True)
+
+    def _toast_clicked(self, widget):
+        if self.toast_action:
+            self.toast_action()
+
+    def _dismiss_toast(self, widget):
+        self.toast_dismissed = self.toast_key
+        self.toast.set_reveal_child(False)
+
+    def _open_bluetooth_settings(self):
+        for tool in ("cosmic-settings", "gnome-control-center"):
+            if (settings := shutil.which(tool)):
+                subprocess.Popen([settings, "bluetooth"])
+                return
+        self.connection_message = "Pair your AirPods in the desktop Bluetooth settings."
+        self._render()
+
+    # -- behaviour (unchanged from the previous interface) ---------------------
     def _notify_low_battery(self, levels):
         application = Gio.Application.get_default()
         if application is None:
@@ -561,91 +392,13 @@ class Panel:
         notification.set_icon(Gio.ThemedIcon.new("battery-caution-symbolic"))
         application.send_notification("low-battery", notification)
 
-    def _build_connection(self):
-        section = styled(box(True, 9), "setting-section")
-        heading = box(spacing=8)
-        heading.pack_start(label("Detect case lid", "setting-title"), True, True, 0)
-        self.scan_switch = Gtk.Switch(active=True, valign=Gtk.Align.CENTER)
-        self.scan_switch.get_accessible().set_name("Detect case lid over Bluetooth")
-        self.scan_switch.connect("notify::active", self._scan_changed)
-        heading.pack_end(self.scan_switch, False, False, 0)
-        section.pack_start(heading, False, False, 0)
-        self.picker = Gtk.ComboBoxText()
-        for cell in self.picker.get_cells():
-            if isinstance(cell, Gtk.CellRendererText):
-                cell.set_properties(ellipsize=Pango.EllipsizeMode.END, max_width_chars=20)
-        self.picker.set_no_show_all(True)
-        self.picker.get_accessible().set_name("Paired AirPods")
-        self.picker.connect("changed", self._select)
-        section.pack_start(self.picker, False, False, 0)
-        self.bluetooth_hint = label("", "muted")
-        self.bluetooth_hint.set_ellipsize(Pango.EllipsizeMode.END)
-        section.pack_start(self.bluetooth_hint, False, False, 0)
-        actions = styled(box(spacing=6), "connection-actions")
-        self.connect_button, self.connect_title = button("Bluetooth settings", self._connect_clicked)
-        self.audio_button, _ = button("Connect audio", self._connect_audio_clicked)
-        self.audio_button.show_all()
-        self.audio_button.set_no_show_all(True)
-        actions.pack_start(self.connect_button, False, False, 0)
-        actions.pack_start(self.audio_button, False, False, 0)
-        section.pack_start(actions, False, False, 0)
-        section.show_all()
-        section.set_no_show_all(True)
-        return section
-
-    def _schedule_layout(self, widget, allocation):
-        if self.layout_width == allocation.width:
+    def _background_changed(self, widget, spec):
+        try:
+            desktop.set_runs_in_background(widget.get_active())
+        except OSError:
+            self._background_report(error=True)
             return
-        self.layout_width = allocation.width
-        if not self.layout_source:
-            self.layout_source = GLib.idle_add(self._apply_layout)
-
-    def _apply_layout(self):
-        # GTK must finish the current allocation before the viewport remeasures
-        # the stacked columns, especially when shrinking from a wide window.
-        self.layout_source = 0
-        wide = self.layout_width >= 780
-        orientation = Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL
-        if self.columns.get_orientation() != orientation:
-            self.columns.set_orientation(orientation)
-        width = min(385, round(self.layout_width * .35)) if wide else -1
-        if self.controls.get_size_request().width != width:
-            self.controls.set_size_request(width, -1)
-        state_class(self.root, "compact", not wide)
-        return GLib.SOURCE_REMOVE
-
-    def _choose_mode(self, widget, mode):
-        if not self.syncing_mode_options:
-            self.mode_bar.select(mode)
-
-    def _mode_key(self, widget, event, mode):
-        modes = self.mode_bar.modes
-        if mode not in modes:
-            return False
-        index = modes.index(mode)
-        targets = {Gdk.KEY_Left: index - 1, Gdk.KEY_Right: index + 1,
-                   Gdk.KEY_Up: index - 1, Gdk.KEY_Down: index + 1,
-                   Gdk.KEY_Home: 0, Gdk.KEY_End: len(modes) - 1}
-        if event.keyval not in targets:
-            return False
-        target = modes[max(0, min(len(modes) - 1, targets[event.keyval]))]
-        self.mode_buttons[target].grab_focus()
-        if target != mode:
-            self.mode_bar.select(target)
-        return True
-
-    def _routing_changed(self, widget, spec):
-        if not hasattr(self, "routing"):
-            return
-        self.routing.set_enabled(widget.get_active())
-
-    def _routing_report(self, message):
-        setup = bool(not self.demo and hasattr(self, 'routing') and self.routing.enabled and not self.multipoint_ready)
-        self.routing_setup.set_visible(setup)
-        text = ('Preview only · switching runs in Live mode' if self.demo else
-                'Set up switching with your Apple devices' if setup else message)
-        self.routing_hint.set_text(text)
-        self.routing_hint.set_tooltip_text(text)
+        self._background_report()
 
     def _setup_routing(self, widget):
         if self.setup_process:
@@ -686,28 +439,6 @@ class Panel:
             else:
                 self.routing_hint.set_text('Setup incomplete · please try again')
         process.communicate_utf8_async(None, None, finished)
-
-    def set_demo(self, demo, *, animate=True):
-        if self.demo == demo:
-            return
-        self.demo = demo
-        self.routing.set_active(not demo and self.multipoint_ready)
-        state_class(self.live_button, "selected-view", not demo)
-        state_class(self.demo_button, "selected-view", demo)
-        self.motion_bar.set_visible(demo)
-        self.live_bar.set_visible(not demo)
-        self._clear_near()
-        self._reset_telemetry()
-        self.mode_bar.cancel()
-        if not demo and not self.backend_started:
-            self.backend_started = True
-            self.backend.start()
-        self.backend.set_active(not demo)
-        if demo:
-            self._draw_demo(animate=animate)
-        else:
-            self.scene.pose(False, True, True, False, animate=False)
-            self._render()
 
     def _draw_demo(self, *, animate=True):
         self.scene.pose(*self.demo_pose, charging=self.demo_telemetry.case.charging, animate=animate)
@@ -944,70 +675,42 @@ class Panel:
         else:
             self.mode_failed = True
             self.mode_message = f'{MODE_LABELS[self.pending_mode]} not confirmed'
+            self.mode_bar.failed()
         self._render()
         return GLib.SOURCE_REMOVE
 
+    # -- rendering ---------------------------------------------------------------
     def _render(self):
         if self.demo is None:
             return
         approximate = not self.demo and self.near is not None and self.control != "ready"
         telemetry = self.demo_telemetry if self.demo else self.near[1] if approximate else self.telemetry
         if self.demo:
+            title, status = "AirPods Pro 3", "Preview"
             lid, left, right = self.demo_pose
-            title = "AirPods Pro 3"
-            status = "Case open" if lid else "Case closed"
-            hint = "Both earbuds out" if not left and not right else "Left earbud out" if not left else "Right earbud out" if not right else "Both earbuds in case"
-            set_button(self.lid_button, self.lid_title, "Close case" if lid else "Open case")
-            set_button(self.left_button, self.left_title, "Remove left" if left else "Return left")
-            set_button(self.right_button, self.right_title, "Remove right" if right else "Return right")
+            self.case_ring.set_tooltip_text("Open or close the case")
+            self.left_ring.set_tooltip_text("Take out or return the left earbud")
+            self.right_ring.set_tooltip_text("Take out or return the right earbud")
         elif approximate:
-            title, status = "Nearby AirPods", "BLE"
-            hint = "Case open" if self.near[2] else "Case closed"
+            title, status = "Nearby AirPods", "Nearby"
         else:
-            title = self.selected.name if self.selected else "AirPods Pro 3"
-            status = ("Connected" if self.control == "ready" else "Connecting" if self.control == "reconnecting" else "Bluetooth connected"
-                      if self.selected and self.selected.connected else "Disconnected")
-            positions = [f"{name} {'in case' if part.in_case else 'out'}"
-                         for name, part in (("Left", telemetry.left), ("Right", telemetry.right))
-                         if part.in_case is not None]
-            if self.lid_known:
-                positions.insert(0, "Case open" if self.scene.lid.target else "Case closed")
-            hint = " · ".join(positions) or "Waiting for earbud position"
-        self.product.set_text(title)
-        self.product.set_tooltip_text(title)
-        self.pose_hint.set_text(hint)
-        self.pose_hint.set_tooltip_text(hint)
-        self.status.set_text(status)
-        state_class(self.status_pill, "status-live", self.control == "ready" or approximate)
-        state_class(self.status_pill, "status-demo", self.demo)
-        for row, part in zip(self.battery_rows, (telemetry.left, telemetry.right, telemetry.case)):
-            row.show(part, approximate)
+            title = self.selected.name if self.selected else "AirPods"
+            status = ("Connected" if self.control == "ready" else
+                      "Connecting…" if self.control in ("connecting", "reconnecting") or self.action else
+                      "Bluetooth off" if self.available and not self.powered else
+                      "Not connected")
+        self.header.set_title(title)
+        self.header.set_subtitle(status)
+        state_class(self.header, "live", self.control == "ready" or approximate or bool(self.demo))
+        for ring, part in zip(self.battery_rows, (telemetry.left, telemetry.right, telemetry.case)):
+            ring.update(part, approximate)
+
+        live = self.demo or self.control == "ready"
         modes = MODE_ORDER if self.demo or telemetry.allow_off is True or telemetry.mode == Mode.OFF else MODE_ORDER[1:]
-        self.mode_bar.sync(modes, telemetry.mode, self.pending_mode,
-                           self.demo or self.control == "ready")
-        displayed_mode = self.pending_mode or telemetry.mode
-        self.syncing_mode_options = True
-        for mode, option in self.mode_buttons.items():
-            option.set_visible(mode in modes)
-            option.set_sensitive(self.demo or self.control == "ready")
-            option.set_active(mode == displayed_mode)
-            state_class(option, "mode-pending", mode == self.pending_mode)
-        self.syncing_mode_options = False
-        self.mode_retry.set_visible(not self.demo and self.mode_failed and self.control == 'ready')
-        mode_hint = MODE_NAMES[telemetry.mode] if telemetry.mode else "Waiting for mode information"
-        if not self.demo:
-            if self.mode_message:
-                mode_hint = self.mode_message
-            elif self.control == "closed":
-                mode_hint = "AirPods controls are unavailable."
-            elif self.control != "ready":
-                mode_hint = "Waiting for AirPods controls."
-        self.mode_feedback.set_visible(not self.demo and bool(self.mode_message or self.control != "ready" or not telemetry.mode))
-        self.mode_hint.set_text(mode_hint)
-        self.mode_hint.set_tooltip_text(mode_hint)
-        state_class(self.mode_hint, "pending", self.pending_mode is not None)
-        state_class(self.mode_hint, "unknown", not self.demo and self.control != "ready")
+        self.mode_bar.sync(modes, telemetry.mode, self.pending_mode, live)
+        self.glow.set_mode(self.pending_mode or telemetry.mode, connected=bool(live))
         self._render_connection()
+        self._render_toast()
 
     def _render_connection(self):
         if self.connection_message:
@@ -1031,7 +734,7 @@ class Panel:
         self.audio_button.set_visible(bool(self.powered and self.selected and self.control == "ready"
                                            and not self.selected.audio_connected))
         self.audio_button.set_sensitive(self.action is None)
-        action = ("Disconnect" if self.selected.connected or self.control == "ready" else "Connect") if self.powered and self.selected else "Bluetooth settings"
+        action = ("Disconnect" if self.selected.connected or self.control == "ready" else "Connect") if self.powered and self.selected else "Bluetooth Settings"
         set_button(self.connect_button, self.connect_title, action)
         self.connect_button.set_sensitive(self.action is None)
         self.scan_switch.set_sensitive(self.powered)
@@ -1048,8 +751,23 @@ class Panel:
         self.mode_bar.cancel()
 
 
+def _theme_is_dark():
+    window, probe = Gtk.OffscreenWindow(), Gtk.Label()
+    window.add(probe)
+    color = probe.get_style_context().get_color(Gtk.StateFlags.NORMAL)
+    window.destroy()
+    return (color.red + color.green + color.blue) / 3 > .5
+
+
 def load_style():
-    Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", False)
+    # FreePods is a dark app; native widgets (switches, popovers) follow suit.
+    settings = Gtk.Settings.get_default()
+    settings.set_property("gtk-application-prefer-dark-theme", True)
+    if not _theme_is_dark():
+        # The desktop theme has no dark variant (or is missing): use GTK's own.
+        installed = any((Path(root) / "adw-gtk3-dark").is_dir() for root in
+                        (Path.home() / ".local/share/themes", Path.home() / ".themes", "/usr/share/themes"))
+        settings.set_property("gtk-theme-name", "adw-gtk3-dark" if installed else "Adwaita")
     provider = Gtk.CssProvider()
     provider.load_from_path(str(Path(__file__).with_name("style.css")))
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
@@ -1097,8 +815,8 @@ class Application(Gtk.Application):
         load_style()
         self.panel = Panel(self.initial_demo)
         self.window = Gtk.ApplicationWindow(application=self, title="FreePods")
-        self.window.set_default_size(980, 660)
-        self.window.set_size_request(415, 430)
+        self.window.set_default_size(520, 760)
+        self.window.set_size_request(360, 600)
         self.window.set_titlebar(self.panel.header)
         self.window.set_icon_from_file(str(ICONS / "freepods.svg"))
         self.window.add(self.panel.root)
