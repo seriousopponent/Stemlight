@@ -11,7 +11,10 @@ import cairo
 import gi
 
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+
+from .illustration import frame_svg  # noqa: E402
+from .scene import ASSETS  # noqa: E402
 
 from .protocol import Mode
 
@@ -186,6 +189,56 @@ def draw_bolt(cr, x, y, scale):
     cr.restore()
 
 
+THUMBNAIL_SOURCES = {"left": ("focus-left-40", ("focus-left", 40)),
+                     "right": ("focus-right-40", ("focus-right", 40)),
+                     "case": ("case-00", ("case", 0))}
+THUMBNAIL_HEIGHTS = {"left": 34, "right": 34, "case": 25}
+_thumbnails = {}
+
+
+def _visible_bounds(pixbuf):
+    """Crop transparent margins so every part sits on the same baseline."""
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    stride, channels, pixels = pixbuf.get_rowstride(), pixbuf.get_n_channels(), pixbuf.get_pixels()
+    left, top, right, bottom = width, height, -1, -1
+    for y in range(height):
+        row = y * stride
+        for x in range(width):
+            if pixels[row + x * channels + 3] > 40:
+                left, right = min(left, x), max(right, x)
+                top, bottom = min(top, y), max(bottom, y)
+    if right < 0:
+        return pixbuf
+    return pixbuf.new_subpixbuf(left, top, right - left + 1, bottom - top + 1)
+
+
+def part_thumbnail(kind, height):
+    """The earbud or closed case from the product art, `height` device pixels tall."""
+    key = (kind, height)
+    if key in _thumbnails:
+        return _thumbnails[key]
+    render, (group, number) = THUMBNAIL_SOURCES[kind]
+    path = ASSETS / "product" / f"{render}.png"
+    work = height * 3  # crop at a modest size, then scale down cleanly
+    try:
+        if path.is_file():
+            source = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), -1, work * 2, True)
+        else:
+            loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+            loader.set_size(work * 2 * 5 // 4 if kind == "case" else work * 2 * 3 // 4, work * 2)
+            loader.write(frame_svg(group, number).encode())
+            loader.close()
+            source = loader.get_pixbuf()
+        cropped = _visible_bounds(source)
+        scale = height / cropped.get_height()
+        thumbnail = cropped.scale_simple(max(1, round(cropped.get_width() * scale)), height,
+                                         GdkPixbuf.InterpType.HYPER)
+    except GLib.Error:
+        thumbnail = None
+    _thumbnails[key] = thumbnail
+    return thumbnail
+
+
 def draw_part_glyph(cr, kind, x, y):
     """Small line drawings of an earbud or the case, centred on (x, y)."""
     cr.save()
@@ -221,7 +274,7 @@ class BatteryRing(Animated, Gtk.DrawingArea):
         self.kind = kind
         self.name = name
         self.on_activate = on_activate
-        self.set_size_request(self.SIZE + 8, self.SIZE + 30)
+        self.set_size_request(self.SIZE + 8, self.SIZE + 48)
         self.level = Tween(self, 0, .9, ease_out_cubic)
         self.presence = Tween(self, 0, .45, ease_out_cubic)  # 0 unknown → 1 known
         self.bolt = Tween(self, 0, .38, ease_out_back)
@@ -346,9 +399,26 @@ class BatteryRing(Animated, Gtk.DrawingArea):
             cr.set_source_rgba(*GREEN, min(1, bolt))
             cr.fill()
 
-        cr.set_source_rgba(1, 1, 1, .55 + .25 * self.hover.value)
-        draw_part_glyph(cr, self.kind, cx, cy + radius + 18)
+        self._draw_thumbnail(cr, cx, cy + radius + 14)
         return False
+
+    def _draw_thumbnail(self, cr, cx, top):
+        scale = self.get_scale_factor()
+        height = THUMBNAIL_HEIGHTS[self.kind]
+        thumbnail = part_thumbnail(self.kind, height * scale)
+        if thumbnail is None:
+            cr.set_source_rgba(1, 1, 1, .6)
+            draw_part_glyph(cr, self.kind, cx, top + height / 2)
+            return
+        width = thumbnail.get_width() / scale
+        # Parts share a baseline; hovering lifts the part slightly.
+        y = top + (34 - height) - 2 * self.hover.value
+        cr.save()
+        cr.translate(cx - width / 2, y)
+        cr.scale(1 / scale, 1 / scale)
+        Gdk.cairo_set_source_pixbuf(cr, thumbnail, 0, 0)
+        cr.paint_with_alpha(.82 + .18 * self.hover.value)
+        cr.restore()
 
 
 def draw_mode_icon(cr, mode, cx, cy, width=30, height=14):
