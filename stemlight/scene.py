@@ -109,7 +109,6 @@ class ProductScene(Gtk.Overlay):
             self.providers.append(provider)
             self.geometry_providers.append(geometry)
         self.keys = [None] * 3
-        self.on_paint = None  # called after every painted frame, for attached overlays
         self.geometry_keys = [None] * 3
         self.connect("size-allocate", self._resized)
         self.connect("map", lambda _: self._paint())
@@ -201,16 +200,6 @@ class ProductScene(Gtk.Overlay):
                 f'.product-layer {{ background-size: {width}px {height}px; '
                 f'background-position: {x}px {y}px; }}').encode())
 
-    def geometry(self):
-        """The current camera transforms and part positions, following the animation."""
-        now = self._time()
-        opened, left, right = (motion.sample(now) for motion in self.channels[:3])
-        allocation = self.get_allocation()
-        return {"transforms": composition(allocation.width, allocation.height, left, right,
-                                          self.focus.sample(now)),
-                "lid": opened, "left_out": detachment(left), "right_out": detachment(right),
-                "vector": self.vector_cache is not None}
-
     def art_path(self, art, number):
         """The image for one frame: the local render, or the generated vector artwork."""
         if self.vector_cache:
@@ -228,5 +217,3 @@ class ProductScene(Gtk.Overlay):
         self._layer(0, "case", opened, transforms[0])
         self._layer(1, "seated-left" if left < .001 else "left", opened if left < .001 else left, transforms[1])
         self._layer(2, "seated-right" if right < .001 else "right", opened if right < .001 else right, transforms[2])
-        if self.on_paint:
-            self.on_paint()

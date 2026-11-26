@@ -8,6 +8,12 @@
   background-image: none;
 }
 
+/* Inter ships with the app (see stemlight/fonts.py); the desktop font is the fallback. */
+.stemlight, .stemlight-header, popover.settings, .toast {
+  font-family: "Inter Variable", "Inter", sans-serif;
+}
+.stemlight-header .title { letter-spacing: -0.2px; }
+
 .stemlight-header {
   border: none;
   box-shadow: none;

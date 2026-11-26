@@ -70,8 +70,8 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual((scene.left.target, scene.right.target, scene.lid.target), (0, 0, 1))
         panel.left_ring.on_activate()
         self.assertEqual((scene.left.target, scene.right.target, scene.lid.target), (1, 0, 1))
-        left = scene.left
-        self.assertTrue(0 < left.sample(left.starts + left.duration / 2) < 1)
+        self._pump(0.18)
+        self.assertTrue(0 < scene.left.sample(scene._time()) < 1)
         self.assertEqual(scene.right.target, 0)
         panel.case_ring.on_activate()
         self.assertEqual((scene.left.target, scene.right.target, scene.lid.target), (1, 0, 0))
@@ -82,7 +82,6 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual((scene.left.target, scene.right.target, scene.lid.target), (1, 1, 1))
         panel.set_demo(False)
         self.assertIsNone(panel.left_ring.on_activate)
-        self.assertFalse(panel.batteries.interactive)
 
     def test_verified_live_case_closes_smoothly_without_moving_removed_earbuds(self):
         panel = self.panel
@@ -195,57 +194,22 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.panel.demo_telemetry.mode, Mode.TRANSPARENT)
         self.assertFalse(bar._key(bar, SimpleNamespace(keyval=Gdk.KEY_a)))
 
-    def test_levels_are_etched_in_and_cleared_when_unknown(self):
-        panel = self.panel
-        gauge, slot = panel.left_ring, panel.batteries.slots['case-left']
-        self.assertTrue(slot.active)  # the left earbud rests in the case
-        gauge.update(replace(panel.demo_telemetry.left, level=52, charging=False), approximate=True)
-        self.assertEqual(gauge.text, '≈52%')
-        self.assertIn('≈52', slot.markup)
-        self.assertLess(slot.etch.value, 1)  # the laser re-cuts the new figure
-        self._pump(1.4)
-        self.assertEqual(slot.etch.value, 1)
-        self.assertIsNone(panel.batteries.tick)
-        gauge.update(replace(panel.demo_telemetry.left, level=9, charging=False))
-        self.assertTrue(gauge.low)
-        gauge.update(replace(panel.demo_telemetry.left, level=None))
-        self.assertEqual(gauge.text, '—')
-        self.assertFalse(slot.active)
-        self.assertIn('Left earbud —', panel.batteries.get_accessible().get_name())
-
-    def test_levels_move_from_the_case_to_the_stem_with_the_earbud(self):
-        panel = self.panel
-        slots = panel.batteries.slots
-        panel.demo_pose = [True, True, True]
-        panel.scene.pose(True, True, True, animate=False)
-        panel.batteries.refresh()
-        self.assertTrue(slots['case-left'].active and slots['case-right'].active)
-        self.assertFalse(slots['stem-left'].active)
-        panel.left_ring.on_activate()  # take the left earbud out
-        self._pump(2.4)
-        geometry = panel.scene.geometry()
-        self.assertEqual((geometry['left_out'], geometry['right_out']), (1, 0))
-        self.assertFalse(slots['case-left'].active)
-        self.assertTrue(slots['stem-left'].active)
-        self.assertEqual(slots['stem-left'].etch.value, 1)
-        self.assertTrue(slots['case-right'].active)
-
-    def test_preview_clicks_on_the_product_move_the_parts(self):
-        panel, scene = self.panel, self.panel.scene
-        scene.pose(True, True, True, animate=False)
-        panel.demo_pose = [True, True, True]
-        case, _, _ = scene.geometry()['transforms']
-        scale, tx, ty = case
-        def click(x, y):
-            return panel.batteries._released(panel.batteries, SimpleNamespace(button=1, x=tx + x * scale, y=ty + y * scale))
-        self.assertTrue(click(260, 600))  # left side of the case
-        self.assertEqual(scene.left.target, 1)
-        self._pump(1.2)
-        case, left, _ = scene.geometry()['transforms']
-        s, lx, ly = left
-        self.assertTrue(panel.batteries._released(panel.batteries,
-                        SimpleNamespace(button=1, x=lx + 233 * s, y=ly + 300 * s)))  # the pod itself
-        self.assertEqual(scene.left.target, 0)
+    def test_battery_ring_counts_to_the_level_and_clears_when_unknown(self):
+        ring = self.panel.left_ring
+        part = self.panel.demo_telemetry.left
+        ring.update(replace(part, level=52, charging=False), approximate=True)
+        self.assertEqual(ring.text, '≈52%')
+        self.assertEqual(ring.level.target, 52)
+        self._pump(1.3)
+        self.assertEqual(round(ring.level.value), 52)
+        self.assertIsNone(ring.tick)
+        self.assertEqual(ring.color_to, ring.color_for(52, False))
+        ring.update(replace(part, level=9, charging=False))
+        self.assertEqual(ring.color_to, ring.color_for(9, False))
+        self.assertNotEqual(ring.color_for(9, False), ring.color_for(52, False))
+        ring.update(replace(part, level=None))
+        self.assertEqual(ring.text, '—')
+        self.assertIn('unknown', ring.get_tooltip_text())
 
     def test_mode_change_tints_the_stage_without_moving_the_product(self):
         scene = self.panel.scene
@@ -374,37 +338,33 @@ class PreviewTests(unittest.TestCase):
             send.assert_called_once_with(Mode.TRANSPARENT)
             self.assertEqual(bar.get_value(), 1)
 
-    def test_animations_stop_once_nothing_charges(self):
+    def test_animations_stop_once_everything_settles(self):
         panel = self.panel
         panel.mode_bar.select(Mode.OFF)
-        for gauge in panel.battery_rows:
-            gauge.update(replace(Part(50), charging=False))
-        self._pump(1.6)
-        for widget in (panel.mode_bar, panel.glow, panel.batteries):
+        self._pump(1.4)
+        for widget in (panel.mode_bar, panel.glow, panel.right_ring, panel.case_ring):
             self.assertIsNone(widget.tick, widget)
-        self.assertFalse(panel.batteries.breathing())
 
-    def test_charging_glow_breathes_only_while_charging_and_visible(self):
-        panel = self.panel
-        for gauge in panel.battery_rows:
-            gauge.update(Part(57, False, False))
-        self._pump(1.6)
-        self.assertFalse(panel.batteries.breathing())
-        panel.case_ring.update(Part(57, True, None))
-        self.assertTrue(panel.batteries.breathing())
-        self._pump(1.0)
-        self.assertEqual(panel.case_ring.glow.value, 1)
-        self.assertIsNone(panel.batteries.tick)  # breathing uses a slow timer, not every frame
+    def test_charging_flow_loops_only_while_charging_and_visible(self):
+        ring = self.panel.right_ring
+        ring.update(Part(57, False, False))
+        self._pump(1.3)
+        self.assertIsNone(ring.tick)
+        ring.update(Part(57, True, True))
+        self.assertLess(ring.burst.value, 1)
+        self._pump(1.4)
+        self.assertIsNotNone(ring.tick)  # the energy flow keeps running
+        self.assertEqual(ring.burst.value, 1)
         self.window.hide()
-        self.assertFalse(panel.batteries.breathing())
+        self.assertIsNone(ring.tick)
         self.window.show()
         self._pump(.1)
-        self.assertTrue(panel.batteries.breathing())
-        panel.case_ring.update(Part(57, False, None))
-        self.assertFalse(panel.batteries.breathing())
-        with patch.object(panel.batteries, 'animating', return_value=False):
-            panel.case_ring.update(Part(57, True, None))
-            self.assertFalse(panel.batteries.breathing())
+        self.assertIsNotNone(ring.tick)
+        ring.update(Part(57, False, False))
+        self._pump(.8)
+        self.assertIsNone(ring.tick)
+        with patch.object(ring, 'animating', return_value=False):
+            self.assertFalse(ring.continuous())
 
     def test_messages_appear_only_when_they_need_attention(self):
         panel = self.panel

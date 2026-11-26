@@ -13,6 +13,10 @@ import gi
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
+from . import fonts  # noqa: E402
+from .illustration import frame_svg  # noqa: E402
+from .scene import ASSETS  # noqa: E402
+
 
 from .protocol import Mode
 
@@ -162,13 +166,18 @@ class Animated:
 def text_layout(widget, cr, text, size, weight=Pango.Weight.NORMAL, features=None):
     layout = PangoCairo.create_layout(cr)
     description = widget.get_pango_context().get_font_description().copy()
+    if fonts.register():
+        description.set_family(fonts.FAMILY)
     description.set_absolute_size(size * Pango.SCALE)
     description.set_weight(weight)
     layout.set_font_description(description)
+    attributes = Pango.AttrList()
     if features:
-        attributes = Pango.AttrList()
         attributes.insert(Pango.attr_font_features_new(features))
-        layout.set_attributes(attributes)
+    if size >= 18:
+        # Display sizes read tighter, as Inter's own optical spacing intends.
+        attributes.insert(Pango.attr_letter_spacing_new(int(-size * .025 * Pango.SCALE)))
+    layout.set_attributes(attributes)
     layout.set_text(text, -1)
     return layout
 
@@ -198,129 +207,117 @@ def draw_bolt(cr, x, y, scale):
     cr.restore()
 
 
-INK = (0.15, 0.15, 0.17)
-
-# -- Engraved battery levels -----------------------------------------------------
-#
-# Levels are laser-etched into the porcelain: on the case while the earbuds rest
-# inside it, on each stem once an earbud is out. Text is laid out in the part's
-# own surface coordinates and wrapped around its curvature, then lit as a groove.
-
-# Camera-space geometry (1000 × 800 frames) for the two kinds of artwork.
-# Stems: centre x, top (just under the head), bottom tip, width.
-# Case: front face left/right, lid seam, bottom, status light.
-PART_GEOMETRY = {
-    "render": {"left": (232.7, 236, 334, 63), "right": (768.7, 240, 340, 64),
-               "case": (205, 795, 478, 748, 542)},
-    "vector": {"left": (250.5, 205, 324, 46), "right": (749.5, 205, 324, 46),
-               "case": (232, 768, 442, 664, 489)},
-}
-LASER = (1.0, 0.62, 0.26)        # the hot spot and its cooling trail
-LIT = (0.36, 0.95, 0.58)         # light inside the grooves while charging
-LOW_GROOVE = (0.55, 0.12, 0.10)  # a groove tinted warm when the level is low
-ETCH_SECONDS = 1.05
-REFERENCE = 40.0
-_outlines = {}
+THUMBNAIL_SOURCES = {"left": ("focus-left-40", ("focus-left", 40)),
+                     "right": ("focus-right-40", ("focus-right", 40)),
+                     "case": ("case-00", ("case", 0))}
+THUMBNAIL_HEIGHTS = {"left": 34, "right": 34, "case": 25}
+_thumbnails = {}
 
 
-def outline(widget, markup):
-    """Flattened glyph outlines for `markup`, centred, in units of the font size."""
-    if markup in _outlines:
-        return _outlines[markup]
-    surface = cairo.RecordingSurface(cairo.CONTENT_ALPHA, None)
-    cr = cairo.Context(surface)
-    layout = PangoCairo.create_layout(cr)
-    description = widget.get_pango_context().get_font_description().copy()
-    description.set_absolute_size(REFERENCE * Pango.SCALE)
-    description.set_weight(Pango.Weight.SEMIBOLD)
-    layout.set_font_description(description)
-    attributes = Pango.AttrList()
-    attributes.insert(Pango.attr_letter_spacing_new(int(REFERENCE * .04 * Pango.SCALE)))
-    attributes.insert(Pango.attr_font_features_new("tnum=1"))
-    layout.set_attributes(attributes)
-    layout.set_markup(markup, -1)
-    ink, _ = layout.get_pixel_extents()
-    cr.set_tolerance(.08)
-    PangoCairo.layout_path(cr, layout)
-    ox, oy = ink.x + ink.width / 2, ink.y + ink.height / 2
-    shapes = []
-    for kind, points in cr.copy_path_flat():
-        if kind == cairo.PATH_CLOSE_PATH:
-            shapes.append((kind, None))
+def _visible_bounds(pixbuf):
+    """Crop transparent margins so every part sits on the same baseline."""
+    width, height = pixbuf.get_width(), pixbuf.get_height()
+    stride, channels, pixels = pixbuf.get_rowstride(), pixbuf.get_n_channels(), pixbuf.get_pixels()
+    left, top, right, bottom = width, height, -1, -1
+    for y in range(height):
+        row = y * stride
+        for x in range(width):
+            if pixels[row + x * channels + 3] > 40:
+                left, right = min(left, x), max(right, x)
+                top, bottom = min(top, y), max(bottom, y)
+    if right < 0:
+        return pixbuf
+    return pixbuf.new_subpixbuf(left, top, right - left + 1, bottom - top + 1)
+
+
+def part_thumbnail(kind, height):
+    """The earbud or closed case from the product art, `height` device pixels tall."""
+    key = (kind, height)
+    if key in _thumbnails:
+        return _thumbnails[key]
+    render, (group, number) = THUMBNAIL_SOURCES[kind]
+    path = ASSETS / "product" / f"{render}.png"
+    work = height * 3  # crop at a modest size, then scale down cleanly
+    try:
+        if path.is_file():
+            source = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), -1, work * 2, True)
         else:
-            shapes.append((kind, ((points[0] - ox) / REFERENCE, (points[1] - oy) / REFERENCE)))
-    _outlines[markup] = (shapes, ink.width / REFERENCE, ink.height / REFERENCE)
-    return _outlines[markup]
+            loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+            loader.set_size(work * 2 * 5 // 4 if kind == "case" else work * 2 * 3 // 4, work * 2)
+            loader.write(frame_svg(group, number).encode())
+            loader.close()
+            source = loader.get_pixbuf()
+        cropped = _visible_bounds(source)
+        scale = height / cropped.get_height()
+        thumbnail = cropped.scale_simple(max(1, round(cropped.get_width() * scale)), height,
+                                         GdkPixbuf.InterpType.HYPER)
+    except GLib.Error:
+        thumbnail = None
+    _thumbnails[key] = thumbnail
+    return thumbnail
 
 
-class Surface:
-    """A curved patch of the product: local (u, v) in camera units → screen pixels."""
-
-    def __init__(self, transform, centre_x, centre_y, radius):
-        self.scale, self.tx, self.ty = transform
-        self.cx, self.cy, self.radius = centre_x, centre_y, radius
-
-    def point(self, u, v):
-        angle = max(-1.45, min(1.45, u / self.radius))
-        x = self.cx + self.radius * math.sin(angle)
-        return self.tx + x * self.scale, self.ty + (self.cy + v) * self.scale
-
-    def facing(self, u):
-        """How squarely the surface faces the viewer at `u` (1 centre … 0 edge)."""
-        return max(0.0, math.cos(max(-1.45, min(1.45, u / self.radius))))
-
-
-class Engraving:
-    """One etched label on one surface, with its own etch-in and fade-out."""
-
-    def __init__(self, owner):
-        self.owner = owner
-        self.markup = None
-        self.previous = None
-        self.etch = Tween(owner, 1, ETCH_SECONDS, ease_in_out_cubic)
-        self.fade_old = Tween(owner, 0, .35, ease_out_cubic)
-        self.visible = Tween(owner, 0, .32, ease_out_cubic)
-        self.active = False
-
-    def show(self, markup, active, delay=0.0):
-        if not active:
-            if self.active:
-                self.active = False
-                self.visible.to(0)
-            return
-        if not self.active:
-            self.active = True
-            self.markup = markup
-            self.previous = None
-            self.visible.snap(1)
-            self.etch.snap(0)
-            self.etch.to(1, delay=delay)
-            return
-        if markup != self.markup:
-            # Re-etch: the old figure cools away while the laser cuts the new one.
-            self.previous, self.markup = self.markup, markup
-            self.fade_old.snap(1)
-            self.fade_old.to(0)
-            self.etch.snap(0)
-            self.etch.to(1)
+def draw_part_glyph(cr, kind, x, y):
+    """Small line drawings of an earbud or the case, centred on (x, y)."""
+    cr.save()
+    cr.new_path()
+    cr.translate(x, y)
+    cr.set_line_width(1.4)
+    cr.set_line_cap(1)  # round
+    cr.set_line_join(1)
+    if kind == "case":
+        rounded_rect(cr, -8, -5.5, 16, 11, 4)
+        cr.stroke()
+        cr.move_to(-8, -1.5)
+        cr.line_to(8, -1.5)
+        cr.stroke()
+    else:
+        if kind == "right":
+            cr.scale(-1, 1)
+        cr.arc(1, -2.5, 4.2, 0, 2 * math.pi)
+        cr.stroke()
+        rounded_rect(cr, -0.2, 1.2, 3.2, 7.5, 1.6)
+        cr.stroke()
+    cr.restore()
 
 
-class PartGauge:
-    """Battery state for one part."""
+class BatteryRing(Animated, Gtk.DrawingArea):
+    """A ring that fills to the battery level and counts the number up with it."""
 
-    def __init__(self, owner, kind, name):
-        self.owner = owner
+    SIZE = 84
+
+    def __init__(self, kind, name, on_activate=None):
+        Gtk.DrawingArea.__init__(self)
+        self._init_animation()
         self.kind = kind
         self.name = name
+        self.on_activate = on_activate
+        self.set_size_request(self.SIZE + 8, self.SIZE + 48)
+        self.level = Tween(self, 0, .9, ease_out_cubic)
+        self.presence = Tween(self, 0, .45, ease_out_cubic)  # 0 unknown → 1 known
+        self.bolt = Tween(self, 0, .38, ease_out_back)
+        self.burst = Tween(self, 1, 1.1, ease_out_cubic)  # 0 → 1: the plug-in ripple
+        self.charge_started = 0.0
+        self.hover = Tween(self, 0, .16)
+        self.color_from = self.color_to = GREEN
+        self.color_mix = Tween(self, 1, .5)
         self.known = None
         self.approximate = False
         self.charging = False
-        self.glow = Tween(owner, 0, .8, ease_in_out_cubic)
         self.delay = 0.0
-        self.on_activate = None
+        self.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK
+                        | Gdk.EventMask.LEAVE_NOTIFY_MASK)
+        self.connect("draw", self._draw)
+        self.connect("button-release-event", self._released)
+        self.connect("enter-notify-event", lambda *_: self.hover.to(1 if self.on_activate else 0))
+        self.connect("leave-notify-event", lambda *_: self.hover.to(0))
+        self._describe()
 
-    color_for = staticmethod(lambda level, charging: GREEN if charging or level is None or level > 20
-                             else YELLOW if level > 10 else RED)
+    @staticmethod
+    def color_for(level, charging):
+        if charging or level is None or level > 20:
+            return GREEN
+        return YELLOW if level > 10 else RED
 
     @property
     def text(self):
@@ -328,373 +325,191 @@ class PartGauge:
             return "—"
         return f"{'≈' if self.approximate else ''}{self.known}%"
 
-    @property
-    def low(self):
-        return self.known is not None and self.known <= 20 and not self.charging
-
-    @property
-    def tick(self):
-        return self.owner.tick
-
     def update(self, part, approximate=False, animate=True):
-        self.known, self.approximate = part.level, approximate
-        if part.charging != self.charging:
-            self.charging = part.charging
-            self.glow.to(1 if part.charging else 0, animate=animate)
-        self.owner.describe()
-        self.owner.refresh()
-
-    def markup(self, side=None):
-        if self.known is None:
-            return None
-        approx = "≈" if self.approximate else ""
-        tag = f"<span size='62%' weight='bold'>{side}</span>  " if side else ""
-        return f"{tag}{approx}{self.known}<span size='58%'>%</span>"
-
-
-class BatteryLayer(Animated, Gtk.DrawingArea):
-    """Laser-etches each battery level into the product's surface."""
-
-    BREATH_SECONDS = 3.4
-
-    def __init__(self, scene):
-        Gtk.DrawingArea.__init__(self)
-        self._init_animation()
-        self.scene = scene
-        scene.on_paint = self.queue_draw
-        self.gauges = {kind: PartGauge(self, kind, name) for kind, name in
-                       (("left", "Left earbud"), ("right", "Right earbud"), ("case", "Case"))}
-        # Where each level can be engraved.
-        self.slots = {name: Engraving(self) for name in
-                      ("case", "case-left", "case-right", "stem-left", "stem-right")}
-        self.interactive = False
-        self.paths = {}
-        self.rasters = {}
-        self.breath_source = 0
-        self.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK)
-        self.connect("draw", self._draw)
-        self.connect("button-release-event", self._released)
-        self.connect("realize", lambda *_: self._cursor())
-        self.connect("map", lambda *_: self.refresh())
-        self.connect("unmap", lambda *_: self._stop_breathing())
-        self.describe()
-
-    # -- state ----------------------------------------------------------------
-    def refresh(self):
-        """Match the engravings to where each part is and what it reports."""
-        geometry = self.scene.geometry()
-        seated = {kind: geometry[f"{kind}_out"] < .04 for kind in ("left", "right")}
-        out = {kind: geometry[f"{kind}_out"] > .985 for kind in ("left", "right")}
-        case = self.gauges["case"]
-        self.slots["case"].show(case.markup(), case.known is not None, case.delay)
-        for kind, side in (("left", "L"), ("right", "R")):
-            gauge = self.gauges[kind]
-            known = gauge.known is not None
-            self.slots[f"case-{kind}"].show(gauge.markup(side), known and seated[kind], gauge.delay)
-            self.slots[f"stem-{kind}"].show(gauge.markup(), known and out[kind], .1)
-        breathing = any(gauge.charging for gauge in self.gauges.values()) and self.animating()
-        if breathing and not self.breath_source:
-            # A slow glow needs ~15 frames a second, not the display's full rate.
-            self.breath_source = GLib.timeout_add(66, self._breathe)
-        elif not breathing:
-            self._stop_breathing()
+        level, charging = part.level, part.charging
+        first = self.known is None and level is not None
+        if level != self.known or approximate != self.approximate:
+            self.known, self.approximate = level, approximate
+            if level is None:
+                self.presence.to(0, animate=animate)
+            else:
+                if first:
+                    # Sweep in from empty when a value first arrives.
+                    if self.presence.value < .01:
+                        self.level.snap(0)
+                    self.presence.to(1, animate=animate, delay=self.delay)
+                self.level.to(level, animate=animate, delay=self.delay if first else 0,
+                              duration=1.1 if first else .7)
+        color = self.color_for(level, charging)
+        if color != self.color_to:
+            self.color_from = mix(self.color_from, self.color_to, self.color_mix.value)
+            self.color_to = color
+            self.color_mix.snap(0)
+            self.color_mix.to(1, animate=animate)
+        if charging != self.charging:
+            self.charging = charging
+            self.bolt.to(1 if charging else 0, animate=animate,
+                         easing=ease_out_back if charging else ease_out_cubic)
+            if charging and animate and self.animating():
+                self.charge_started = now()
+                self.burst.snap(0)
+                self.burst.to(1)
+        self._describe()
         self.queue_draw()
 
-    def _breathe(self):
-        self.queue_draw()
-        return GLib.SOURCE_CONTINUE
+    def _describe(self):
+        state = "unknown" if self.known is None else self.text + (", charging" if self.charging else "")
+        self.get_accessible().set_name(f"{self.name} battery {state}")
+        self.set_tooltip_text(f"{self.name} · {state}")
 
-    def _stop_breathing(self):
-        if self.breath_source:
-            GLib.source_remove(self.breath_source)
-            self.breath_source = 0
+    FLOW_PERIOD = 2.6
 
-    def breathing(self):
-        return bool(self.breath_source)
+    def continuous(self):
+        # The energy flow loops only while charging is visible on screen.
+        return self.charging and self.known is not None and self.animating()
 
-    def describe(self):
-        summary = ", ".join(f"{gauge.name} {gauge.text}" for gauge in self.gauges.values())
-        self.get_accessible().set_name("Battery: " + summary)
-        self.set_tooltip_text(None if self.interactive else summary.replace(", ", "\n"))
+    def _draw_charging(self, cr, cx, cy, radius, fraction, color, presence):
+        """Energy flowing along the filled arc, a breathing tip and the plug-in ripple."""
+        moment = now() - self.charge_started
+        looping = self.continuous()
+        start = -math.pi / 2
+        end = start + fraction * 2 * math.pi
+        appear = self.bolt.value * presence
 
-    def set_interactive(self, interactive):
-        self.interactive = interactive
-        self._cursor()
-        self.describe()
+        burst = self.burst.value
+        if burst < 1:
+            cr.set_line_width(2.5 * (1 - burst) + .5)
+            cr.arc(cx, cy, radius + 3 + 13 * burst, 0, 2 * math.pi)
+            cr.set_source_rgba(*color, .45 * (1 - burst) ** 1.5)
+            cr.stroke()
 
-    def _cursor(self):
+        if fraction > .06 and looping:
+            phase = (moment % self.FLOW_PERIOD) / self.FLOW_PERIOD
+            travel = ease_in_out_cubic(min(1, phase / .82))
+            fade = 1 - max(0, (phase - .82) / .18)
+            head = start + (end - start) * travel
+            tail = min(.9, 1.4 * fraction) * math.pi
+            steps = 18
+            cr.set_line_cap(1)
+            for index in range(steps):
+                a = index / steps
+                b = (index + 1) / steps
+                segment_start = max(start, head - tail * (1 - a))
+                segment_end = max(start, head - tail * (1 - b))
+                if segment_end <= segment_start:
+                    continue
+                strength = b ** 2.2 * fade * appear
+                cr.set_line_width(2.2 + 2.8 * b)
+                cr.arc(cx, cy, radius, segment_start, segment_end)
+                cr.set_source_rgba(*mix(color, WHITE, .75 * b), strength)
+                cr.stroke()
+            glow = cairo.RadialGradient(cx + radius * math.cos(head), cy + radius * math.sin(head), 0,
+                                        cx + radius * math.cos(head), cy + radius * math.sin(head), 9)
+            glow.add_color_stop_rgba(0, *mix(color, WHITE, .7), .7 * fade * appear)
+            glow.add_color_stop_rgba(1, *color, 0)
+            cr.set_source(glow)
+            cr.arc(cx + radius * math.cos(head), cy + radius * math.sin(head), 9, 0, 2 * math.pi)
+            cr.fill()
+
+        if fraction > .002:
+            breath = (math.sin(moment * 2 * math.pi / 1.8) + 1) / 2 if looping else .5
+            tip_x, tip_y = cx + radius * math.cos(end), cy + radius * math.sin(end)
+            halo = cairo.RadialGradient(tip_x, tip_y, 0, tip_x, tip_y, 6 + 4 * breath)
+            halo.add_color_stop_rgba(0, *color, (.35 + .3 * breath) * appear)
+            halo.add_color_stop_rgba(1, *color, 0)
+            cr.set_source(halo)
+            cr.arc(tip_x, tip_y, 10, 0, 2 * math.pi)
+            cr.fill()
+            cr.arc(tip_x, tip_y, 1.6 + .5 * breath, 0, 2 * math.pi)
+            cr.set_source_rgba(*mix(color, WHITE, .7), (.7 + .3 * breath) * appear)
+            cr.fill()
+        return looping
+
+    def set_interactive(self, callback):
+        self.on_activate = callback
         window = self.get_window()
         if window:
-            window.set_cursor(Gdk.Cursor.new_from_name(self.get_display(), "pointer")
-                              if self.interactive else None)
+            cursor = Gdk.Cursor.new_from_name(self.get_display(), "pointer") if callback else None
+            window.set_cursor(cursor)
 
-    # -- input: in Preview, click a pod to return it, a case side to take one out
     def _released(self, widget, event):
-        if not self.interactive or event.button != 1:
-            return False
-        geometry = self.scene.geometry()
-        source = PART_GEOMETRY["vector" if geometry["vector"] else "render"]
-        case, left, right = geometry["transforms"]
-        for kind, transform in (("left", left), ("right", right)):
-            if geometry[f"{kind}_out"] > .9:
-                cx, top, bottom, width = source[kind]
-                scale, tx, ty = transform
-                if (abs(event.x - (tx + cx * scale)) < width * scale
-                        and ty + (top - 120) * scale <= event.y <= ty + bottom * scale):
-                    return self._activate(kind)
-        x0, x1, _, bottom, _ = source["case"]
-        scale, tx, ty = case
-        if tx + x0 * scale <= event.x <= tx + x1 * scale and ty + 300 * scale <= event.y <= ty + bottom * scale:
-            third = (event.x - tx - x0 * scale) / ((x1 - x0) * scale)
-            if third < .3 and geometry["left_out"] < .1:
-                return self._activate("left")
-            if third > .7 and geometry["right_out"] < .1:
-                return self._activate("right")
-            return self._activate("case")
+        if self.on_activate and event.button == 1:
+            self.on_activate()
+            return True
         return False
 
-    def _activate(self, kind):
-        callback = self.gauges[kind].on_activate
-        if callback:
-            callback()
-        return True
-
-    # -- drawing --------------------------------------------------------------
     def _draw(self, widget, cr):
-        geometry = self.scene.geometry()
-        if any(abs(geometry[f"{kind}_out"] - .5) < .5 for kind in ("left", "right")) or \
-                any(slot.active != self._wanted(name, geometry) for name, slot in self.slots.items()):
-            self.refresh()
-        source = PART_GEOMETRY["vector" if geometry["vector"] else "render"]
-        case_t, left_t, right_t = geometry["transforms"]
-        moment = now()
-        breath = (math.sin(moment * 2 * math.pi / self.BREATH_SECONDS) + 1) / 2 if self.breathing() else .6
+        width = self.get_allocated_width()
+        radius = self.SIZE / 2 - 5
+        cx, cy = width / 2, radius + 6
+        presence = self.presence.value
+        color = mix(self.color_from, self.color_to, self.color_mix.value)
 
-        # The case front: its own level in the middle, resting earbuds either side.
-        x0, x1, seam, bottom, light = source["case"]
-        scale = case_t[0]
-        face = Surface(case_t, 500, light + 74, 560)
-        size = max(34.0, 10.5 / max(scale, 1e-3))
-        side_size = size * .78
-        labels = [("case-left", self.gauges["left"], side_size), ("case", self.gauges["case"], size),
-                  ("case-right", self.gauges["right"], side_size)]
-        widths = {name: outline(self, slot.markup)[1] * text_size if (slot := self.slots[name]).markup else 0
-                  for name, _, text_size in labels}
-        gap = size * .9
-        room = (x1 - x0) * .86
-        total = widths["case"] + 2 * (max(widths["case-left"], widths["case-right"]) + gap)
-        shrink = min(1.0, room / total) if total else 1.0
-        positions = {"case": 0.0,
-                     "case-left": -(widths["case"] / 2 + gap + widths["case-left"] / 2) * shrink,
-                     "case-right": (widths["case"] / 2 + gap + widths["case-right"] / 2) * shrink}
-        for name, gauge, text_size in labels:
-            self._engrave(cr, self.slots[name], gauge, face, positions[name], 0, text_size * shrink,
-                          breath, moment)
+        if self.hover.value > 0:
+            cr.arc(cx, cy, radius + 3, 0, 2 * math.pi)
+            cr.set_source_rgba(1, 1, 1, .05 * self.hover.value)
+            cr.fill()
 
-        # Stems: each level is etched just under the head, above the side mark.
-        for kind, transform in (("left", left_t), ("right", right_t)):
-            cx, top, tip, width = source[kind]
-            stem = Surface(transform, cx, top + 16, width / 2)
-            self._engrave(cr, self.slots[f"stem-{kind}"], self.gauges[kind], stem, 0, 0,
-                          max(12.5, 9.5 / max(transform[0], 1e-3)), breath, moment)
+        cr.set_line_width(5)
+        cr.set_line_cap(1)
+        cr.arc(cx, cy, radius, 0, 2 * math.pi)
+        cr.set_source_rgba(1, 1, 1, .08)
+        cr.stroke()
+
+        fraction = max(0.0, min(1.0, self.level.value / 100)) * presence
+        if fraction > .002:
+            start = -math.pi / 2
+            end = start + fraction * 2 * math.pi
+            # Soft glow under the arc.
+            cr.set_line_width(11)
+            cr.arc(cx, cy, radius, start, end)
+            cr.set_source_rgba(*color, .10 * presence)
+            cr.stroke()
+            cr.set_line_width(5)
+            cr.arc(cx, cy, radius, start, end)
+            cr.set_source_rgba(*color, .35 + .65 * presence)
+            cr.stroke()
+        if self.bolt.value > .01 or self.burst.value < 1:
+            self._draw_charging(cr, cx, cy, radius, fraction, color, presence)
+
+        bolt = self.bolt.value
+        number_y = cy - 4 * bolt
+        if presence > .01:
+            shown = round(self.level.value)
+            label = f"{'≈' if self.approximate else ''}{shown}"
+            w = draw_text(self, cr, label, 22, cx - 4, number_y, WHITE, presence,
+                          Pango.Weight.SEMIBOLD, features="tnum=1")
+            draw_text(self, cr, "%", 11, cx - 4 + w / 2 - .5, number_y + 3, WHITE, .55 * presence,
+                      Pango.Weight.MEDIUM, align=0)
+        if presence < .99:
+            draw_text(self, cr, "—", 20, cx, cy, WHITE, .35 * (1 - presence), Pango.Weight.MEDIUM)
+        if bolt > .01:
+            breath = ((math.sin((now() - self.charge_started) * 2 * math.pi / 1.8) + 1) / 2
+                      if self.continuous() else .5)
+            draw_bolt(cr, cx, cy + 15, max(0, bolt))
+            cr.set_source_rgba(*mix(GREEN, WHITE, .25 * breath), min(1, bolt) * (.8 + .2 * breath))
+            cr.fill()
+
+        self._draw_thumbnail(cr, cx, cy + radius + 14)
         return False
 
-    def _wanted(self, name, geometry):
-        if name == "case":
-            return self.gauges["case"].known is not None
-        place, kind = name.split("-")
-        if self.gauges[kind].known is None:
-            return False
-        out = geometry[f"{kind}_out"]
-        return out < .04 if place == "case" else out > .985
-
-    def _trace(self, cr, shapes, surface, u0, v0, size, dx=0.0, dy=0.0):
-        """Lay the glyphs onto the surface; mapped paths are reused while nothing moves."""
-        key = (id(shapes), round(surface.scale, 4), round(surface.tx, 2), round(surface.ty, 2),
-               surface.cx, surface.cy, surface.radius, round(u0, 2), round(v0, 2), round(size, 3),
-               round(dx, 2), round(dy, 2))
-        path = self.paths.get(key)
-        if path is None:
-            cr.save()
-            cr.identity_matrix()
-            cr.new_path()
-            self._map(cr, shapes, surface, u0, v0, size, dx, dy)
-            path = cr.copy_path()
-            cr.new_path()
-            cr.restore()
-            if len(self.paths) > 160:
-                self.paths.clear()
-            self.paths[key] = path
-        cr.append_path(path)
-
-    def _map(self, cr, shapes, surface, u0, v0, size, dx, dy):
-        for kind, point in shapes:
-            if kind == cairo.PATH_CLOSE_PATH:
-                cr.close_path()
-                continue
-            x, y = surface.point(u0 + point[0] * size, v0 + point[1] * size)
-            (cr.move_to if kind == cairo.PATH_MOVE_TO else cr.line_to)(x + dx, y + dy)
-
-    def _cached(self, cr, markup, shapes, surface, u0, v0, size, tint):
-        """A settled engraving, rasterised once: the groove, and its charging light apart."""
-        key = (markup, round(surface.scale, 4), round(surface.tx, 1), round(surface.ty, 1),
-               surface.cx, surface.cy, surface.radius, round(u0, 1), round(size, 2), tint,
-               self.get_scale_factor())
-        cached = self.rasters.get(key)
-        if cached is None:
-            cr.save()
-            cr.new_path()
-            self._trace(cr, shapes, surface, u0, v0, size)
-            x0, y0, x1, y1 = cr.fill_extents()
-            cr.new_path()
-            cr.restore()
-            margin = 6
-            x, y = math.floor(x0) - margin, math.floor(y0) - margin
-            width, height = math.ceil(x1) - x + margin, math.ceil(y1) - y + margin
-            scale = self.get_scale_factor()
-            layers = []
-            for lit in (0.0, 1.0):
-                image = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, width * scale), max(1, height * scale))
-                image.set_device_scale(scale, scale)
-                context = cairo.Context(image)
-                context.translate(-x, -y)
-                if lit:
-                    self._light(context, shapes, surface, u0, v0, size, 1.0)
-                else:
-                    self._groove(context, shapes, surface, u0, v0, size, 1.0, tint, 0.0)
-                layers.append(image)
-            if len(self.rasters) > 24:
-                self.rasters.clear()
-            cached = self.rasters[key] = (*layers, x, y)
-        return cached
-
-    def _light(self, cr, shapes, surface, u0, v0, size, amount):
-        px = max(.55, min(1.1, surface.scale * size * .045))
-        self._trace(cr, shapes, surface, u0, v0, size)
-        cr.set_source_rgba(*LIT, .82 * amount)
-        cr.fill_preserve()
-        for width, alpha in ((px * 5, .07), (px * 2.8, .13)):
-            cr.set_line_width(width)
-            cr.set_source_rgba(*LIT, alpha * amount)
-            cr.stroke_preserve()
-        cr.new_path()
-
-    def _band(self, cr, surface, u_from, u_to, v0, half):
-        """A clip region between two u positions, following the surface's curve."""
-        steps = 10
-        for index in range(steps + 1):
-            u = u_from + (u_to - u_from) * index / steps
-            x, y = surface.point(u, v0 - half)
-            (cr.move_to if index == 0 else cr.line_to)(x, y)
-        for index in range(steps, -1, -1):
-            u = u_from + (u_to - u_from) * index / steps
-            cr.line_to(*surface.point(u, v0 + half))
-        cr.close_path()
-
-    def _groove(self, cr, shapes, surface, u0, v0, size, depth, tint, lit):
-        """Light the letters as cut into a surface lit from above."""
-        px = max(.55, min(1.1, surface.scale * size * .045))
-        # Lower lip catches the light…
-        self._trace(cr, shapes, surface, u0, v0, size, 0, px)
-        cr.set_source_rgba(1, 1, 1, .7 * depth)
-        cr.fill()
-        # …the cut itself is shaded, darker under its upper wall.
-        self._trace(cr, shapes, surface, u0, v0, size)
-        top = surface.point(u0, v0 - size * .5)[1]
-        bottom = surface.point(u0, v0 + size * .5)[1]
-        groove = cairo.LinearGradient(0, top, 0, bottom)
-        groove.add_color_stop_rgba(0, *tint, .70 * depth)
-        groove.add_color_stop_rgba(1, *tint, .44 * depth)
-        cr.set_source(groove)
-        cr.fill()
-        if lit > .01:
-            # Charging light glows up from inside the cut.
-            self._light(cr, shapes, surface, u0, v0, size, lit * depth)
-        # A hairline of shadow along the upper wall.
-        cr.save()
-        self._trace(cr, shapes, surface, u0, v0, size)
-        cr.clip()
-        self._trace(cr, shapes, surface, u0, v0, size, 0, px * .9)
-        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
-        self._trace(cr, shapes, surface, u0, v0, size)
-        cr.set_source_rgba(0, 0, 0, .35 * depth)
-        cr.fill()
-        cr.restore()
-
-    def _engrave(self, cr, slot, gauge, surface, u0, v0, size, breath, moment):
-        visible = slot.visible.value
-        if visible <= .01 or not slot.markup:
+    def _draw_thumbnail(self, cr, cx, top):
+        scale = self.get_scale_factor()
+        height = THUMBNAIL_HEIGHTS[self.kind]
+        thumbnail = part_thumbnail(self.kind, height * scale)
+        if thumbnail is None:
+            cr.set_source_rgba(1, 1, 1, .6)
+            draw_part_glyph(cr, self.kind, cx, top + height / 2)
             return
-        depth = visible * (.72 if gauge.approximate else 1.0)
-        tint = mix(INK, LOW_GROOVE, 1.0 if gauge.low else 0.0)
-        lit = gauge.glow.value * (.55 + .45 * breath)
-        shapes, width, height = outline(self, slot.markup)
-        half_w, half_h = width * size / 2, height * size / 2
-        pad = size * .25
-
-        if slot.previous and slot.fade_old.value > .01:
-            old, _, _ = outline(self, slot.previous)
-            self._groove(cr, old, surface, u0, v0, size, depth * slot.fade_old.value, tint, lit)
-
-        progress = slot.etch.value
-        if progress >= 1:
-            base, glow, x, y = self._cached(cr, slot.markup, shapes, surface, u0, v0, size, tint)
-            cr.set_source_surface(base, x, y)
-            cr.paint_with_alpha(depth)
-            if lit > .01:
-                cr.set_source_surface(glow, x, y)
-                cr.paint_with_alpha(depth * lit)
-            return
-        if progress <= 0:
-            return
-        front = u0 - half_w - pad + (2 * half_w + 2 * pad) * progress
+        width = thumbnail.get_width() / scale
+        # Parts share a baseline; hovering lifts the part slightly.
+        y = top + (34 - height) - 2 * self.hover.value
         cr.save()
-        self._band(cr, surface, u0 - half_w - pad, front, v0, half_h + pad)
-        cr.clip()
-        self._groove(cr, shapes, surface, u0, v0, size, depth, tint, lit)
+        cr.translate(cx - width / 2, y)
+        cr.scale(1 / scale, 1 / scale)
+        Gdk.cairo_set_source_pixbuf(cr, thumbnail, 0, 0)
+        cr.paint_with_alpha(.82 + .18 * self.hover.value)
         cr.restore()
-
-        # The freshly cut stretch is still hot and cools from amber to the groove.
-        heat = size * 1.1
-        cr.save()
-        self._band(cr, surface, max(u0 - half_w - pad, front - heat), front, v0, half_h + pad)
-        cr.clip()
-        start = surface.point(front - heat, v0)[0]
-        end = surface.point(front, v0)[0]
-        glow = cairo.LinearGradient(start, 0, end, 0)
-        glow.add_color_stop_rgba(0, *LASER, 0)
-        glow.add_color_stop_rgba(1, *LASER, .95 * visible)
-        self._trace(cr, shapes, surface, u0, v0, size)
-        cr.set_source(glow)
-        cr.fill()
-        cr.restore()
-
-        # The laser head rasters up and down as it travels.
-        if -half_w - pad < front - u0 < half_w + pad:
-            v = v0 + half_h * .95 * math.sin(moment * 46)
-            x, y = surface.point(front, v)
-            facing = surface.facing(front)
-            halo = cairo.RadialGradient(x, y, 0, x, y, max(5.0, size * surface.scale * .45))
-            halo.add_color_stop_rgba(0, 1, .95, .85, .95 * visible * facing)
-            halo.add_color_stop_rgba(.25, *LASER, .55 * visible * facing)
-            halo.add_color_stop_rgba(1, *LASER, 0)
-            cr.set_source(halo)
-            cr.arc(x, y, max(5.0, size * surface.scale * .45), 0, 2 * math.pi)
-            cr.fill()
-            cr.arc(x, y, max(.9, size * surface.scale * .035), 0, 2 * math.pi)
-            cr.set_source_rgba(1, 1, 1, visible)
-            cr.fill()
-            # Sparks fly off the cut and fade within a few frames.
-            reach = size * surface.scale * .7
-            for index in range(7):
-                age = (moment * 6.5 + index * .143) % 1
-                angle = -math.pi / 2 + (((index * 0.618) % 1) - .5) * 2.4
-                distance = reach * age * (.6 + .4 * ((index * .37) % 1))
-                sx = x + math.cos(angle) * distance
-                sy = y + math.sin(angle) * distance + reach * .5 * age * age
-                cr.arc(sx, sy, max(.5, size * surface.scale * .02) * (1 - age), 0, 2 * math.pi)
-                cr.set_source_rgba(1, .8 + .2 * (1 - age), .5, .9 * (1 - age) * visible)
-                cr.fill()
 
 
 def draw_mode_icon(cr, mode, cx, cy, width=30, height=14):
