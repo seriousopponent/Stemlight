@@ -116,8 +116,15 @@ class Animated:
         self.tweens = []
         self.tick = None
         self.connect("unmap", lambda *_: self.settle())
-        self.get_settings().connect("notify::gtk-enable-animations",
-                                    lambda *_: None if self.animating() else self.settle())
+        # Looping effects resume when the widget is shown again.
+        self.connect("map", lambda *_: self.wake() if self.continuous() else None)
+        self.get_settings().connect("notify::gtk-enable-animations", self._motion_preference)
+
+    def _motion_preference(self, *_):
+        if not self.animating():
+            self.settle()
+        elif self.continuous():
+            self.wake()
 
     def animating(self):
         return self.get_mapped() and self.get_settings().get_property("gtk-enable-animations")
@@ -278,6 +285,8 @@ class BatteryRing(Animated, Gtk.DrawingArea):
         self.level = Tween(self, 0, .9, ease_out_cubic)
         self.presence = Tween(self, 0, .45, ease_out_cubic)  # 0 unknown → 1 known
         self.bolt = Tween(self, 0, .38, ease_out_back)
+        self.burst = Tween(self, 1, 1.1, ease_out_cubic)  # 0 → 1: the plug-in ripple
+        self.charge_started = 0.0
         self.hover = Tween(self, 0, .16)
         self.color_from = self.color_to = GREEN
         self.color_mix = Tween(self, 1, .5)
@@ -330,6 +339,10 @@ class BatteryRing(Animated, Gtk.DrawingArea):
             self.charging = charging
             self.bolt.to(1 if charging else 0, animate=animate,
                          easing=ease_out_back if charging else ease_out_cubic)
+            if charging and animate and self.animating():
+                self.charge_started = now()
+                self.burst.snap(0)
+                self.burst.to(1)
         self._describe()
         self.queue_draw()
 
@@ -337,6 +350,69 @@ class BatteryRing(Animated, Gtk.DrawingArea):
         state = "unknown" if self.known is None else self.text + (", charging" if self.charging else "")
         self.get_accessible().set_name(f"{self.name} battery {state}")
         self.set_tooltip_text(f"{self.name} · {state}")
+
+    FLOW_PERIOD = 2.6
+
+    def continuous(self):
+        # The energy flow loops only while charging is visible on screen.
+        return self.charging and self.known is not None and self.animating()
+
+    def _draw_charging(self, cr, cx, cy, radius, fraction, color, presence):
+        """Energy flowing along the filled arc, a breathing tip and the plug-in ripple."""
+        moment = now() - self.charge_started
+        looping = self.continuous()
+        start = -math.pi / 2
+        end = start + fraction * 2 * math.pi
+        appear = self.bolt.value * presence
+
+        burst = self.burst.value
+        if burst < 1:
+            cr.set_line_width(2.5 * (1 - burst) + .5)
+            cr.arc(cx, cy, radius + 3 + 13 * burst, 0, 2 * math.pi)
+            cr.set_source_rgba(*color, .45 * (1 - burst) ** 1.5)
+            cr.stroke()
+
+        if fraction > .06 and looping:
+            phase = (moment % self.FLOW_PERIOD) / self.FLOW_PERIOD
+            travel = ease_in_out_cubic(min(1, phase / .82))
+            fade = 1 - max(0, (phase - .82) / .18)
+            head = start + (end - start) * travel
+            tail = min(.9, 1.4 * fraction) * math.pi
+            steps = 18
+            cr.set_line_cap(1)
+            for index in range(steps):
+                a = index / steps
+                b = (index + 1) / steps
+                segment_start = max(start, head - tail * (1 - a))
+                segment_end = max(start, head - tail * (1 - b))
+                if segment_end <= segment_start:
+                    continue
+                strength = b ** 2.2 * fade * appear
+                cr.set_line_width(2.2 + 2.8 * b)
+                cr.arc(cx, cy, radius, segment_start, segment_end)
+                cr.set_source_rgba(*mix(color, WHITE, .75 * b), strength)
+                cr.stroke()
+            glow = cairo.RadialGradient(cx + radius * math.cos(head), cy + radius * math.sin(head), 0,
+                                        cx + radius * math.cos(head), cy + radius * math.sin(head), 9)
+            glow.add_color_stop_rgba(0, *mix(color, WHITE, .7), .7 * fade * appear)
+            glow.add_color_stop_rgba(1, *color, 0)
+            cr.set_source(glow)
+            cr.arc(cx + radius * math.cos(head), cy + radius * math.sin(head), 9, 0, 2 * math.pi)
+            cr.fill()
+
+        if fraction > .002:
+            breath = (math.sin(moment * 2 * math.pi / 1.8) + 1) / 2 if looping else .5
+            tip_x, tip_y = cx + radius * math.cos(end), cy + radius * math.sin(end)
+            halo = cairo.RadialGradient(tip_x, tip_y, 0, tip_x, tip_y, 6 + 4 * breath)
+            halo.add_color_stop_rgba(0, *color, (.35 + .3 * breath) * appear)
+            halo.add_color_stop_rgba(1, *color, 0)
+            cr.set_source(halo)
+            cr.arc(tip_x, tip_y, 10, 0, 2 * math.pi)
+            cr.fill()
+            cr.arc(tip_x, tip_y, 1.6 + .5 * breath, 0, 2 * math.pi)
+            cr.set_source_rgba(*mix(color, WHITE, .7), (.7 + .3 * breath) * appear)
+            cr.fill()
+        return looping
 
     def set_interactive(self, callback):
         self.on_activate = callback
@@ -382,6 +458,8 @@ class BatteryRing(Animated, Gtk.DrawingArea):
             cr.arc(cx, cy, radius, start, end)
             cr.set_source_rgba(*color, .35 + .65 * presence)
             cr.stroke()
+        if self.bolt.value > .01 or self.burst.value < 1:
+            self._draw_charging(cr, cx, cy, radius, fraction, color, presence)
 
         bolt = self.bolt.value
         number_y = cy - 4 * bolt
@@ -395,8 +473,10 @@ class BatteryRing(Animated, Gtk.DrawingArea):
         if presence < .99:
             draw_text(self, cr, "—", 20, cx, cy, WHITE, .35 * (1 - presence), Pango.Weight.MEDIUM)
         if bolt > .01:
+            breath = ((math.sin((now() - self.charge_started) * 2 * math.pi / 1.8) + 1) / 2
+                      if self.continuous() else .5)
             draw_bolt(cr, cx, cy + 15, max(0, bolt))
-            cr.set_source_rgba(*GREEN, min(1, bolt))
+            cr.set_source_rgba(*mix(GREEN, WHITE, .25 * breath), min(1, bolt) * (.8 + .2 * breath))
             cr.fill()
 
         self._draw_thumbnail(cr, cx, cy + radius + 14)

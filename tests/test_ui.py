@@ -339,10 +339,32 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(bar.get_value(), 1)
 
     def test_animations_stop_once_everything_settles(self):
-        self.panel.mode_bar.select(Mode.OFF)
+        panel = self.panel
+        panel.mode_bar.select(Mode.OFF)
         self._pump(1.4)
-        for widget in (self.panel.mode_bar, self.panel.glow, *self.panel.battery_rows):
+        for widget in (panel.mode_bar, panel.glow, panel.right_ring, panel.case_ring):
             self.assertIsNone(widget.tick, widget)
+
+    def test_charging_flow_loops_only_while_charging_and_visible(self):
+        ring = self.panel.right_ring
+        ring.update(Part(57, False, False))
+        self._pump(1.3)
+        self.assertIsNone(ring.tick)
+        ring.update(Part(57, True, True))
+        self.assertLess(ring.burst.value, 1)
+        self._pump(1.4)
+        self.assertIsNotNone(ring.tick)  # the energy flow keeps running
+        self.assertEqual(ring.burst.value, 1)
+        self.window.hide()
+        self.assertIsNone(ring.tick)
+        self.window.show()
+        self._pump(.1)
+        self.assertIsNotNone(ring.tick)
+        ring.update(Part(57, False, False))
+        self._pump(.8)
+        self.assertIsNone(ring.tick)
+        with patch.object(ring, 'animating', return_value=False):
+            self.assertFalse(ring.continuous())
 
     def test_messages_appear_only_when_they_need_attention(self):
         panel = self.panel
